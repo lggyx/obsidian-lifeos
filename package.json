@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "node esbuild.config.mjs production",
+    "typecheck": "tsc --noEmit",
     "deploy": "npm run build && cp main.js manifest.json styles.css /home/lggyx/文档/life-os/.obsidian/plugins/lifeos/ && obsidian vault=life-os plugin:reload id=lifeos"
   },
   "keywords": [],

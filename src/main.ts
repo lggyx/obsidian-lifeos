@@ -139,6 +139,12 @@ export default class LifeOSPlugin extends Plugin {
     if (this.syncing) throw new Error("正在同步中，请稍候");
     if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
 
+    // 自动同步时若上轮冲突尚未解决，只重开合并窗口，不重算计划
+    if (this.pendingConflicts.length) {
+      this.openMergeModal();
+      return null;
+    }
+
     this.syncing = true;
     try {
       const plan = await this.planner.plan(this.settings.lastSyncedCommit || null);
@@ -176,48 +182,52 @@ export default class LifeOSPlugin extends Plugin {
     const upload = plan.upload.filter((u) => !decisionMap.has(u.path));
     for (const [path, resolved] of decisionMap) {
       if (resolved === null) {
-        plan.localDelete.push(path);
+        // 用户选择删除：本地移除 + 远端删除
+        plan.remoteRemove.push(path);
+        plan.localRemove.push(path);
       } else {
         upload.push({ path, content: Buffer.from(resolved, "utf-8") });
       }
     }
     plan.upload = upload;
+    this.syncing = true;
     try {
       const sha = await this.pushPlan(plan);
-      new Notice(sha ? `同步成功 ${sha.slice(0, 7)}` : "已同步");
+      new Notice(sha ? `同步成功 ${sha.slice(0, 7)}` : "没有需要同步的改动");
     } catch (e: any) {
       new Notice(`推送失败：${e.message}`);
       throw e;
+    } finally {
+      this.syncing = false;
+      this.refreshViews();
     }
   };
 
-  /** 执行推送：拉取远端改动到本地，然后原子提交 */
+  /** 执行推送：先应用远端改动到本地，然后原子提交本地改动 */
   private async pushPlan(plan: {
     upload: Array<{ path: string; content: Buffer }>;
     pull: Array<{ path: string; remoteSha: string }>;
-    localDelete: string[];
+    localRemove: string[];
+    remoteRemove: string[];
     remoteHead: string;
   }): Promise<string | null> {
-    const { adapter } = this.app.vault;
+    const { vault, fileManager } = this.app;
 
-    // 1. 把远端改动写到本地
+    // 1. 把远端改动写到本地（走 vault API，保持索引一致）
     for (const { path, remoteSha } of plan.pull) {
       const buf = await this.gh.getBlob(remoteSha);
-      const abs = `${(adapter as any).basePath}/${path}`;
-      const fs = await import("fs/promises");
-      await fs.mkdir(abs.substring(0, abs.lastIndexOf("/")), { recursive: true });
-      await fs.writeFile(abs, buf);
+      await this.writeVaultBinary(path, buf);
     }
 
-    // 2. 应用本地删除（远端删了 / 用户选择删除）
-    const fs = await import("fs/promises");
-    for (const path of plan.localDelete) {
-      const abs = `${(adapter as any).basePath}/${path}`;
-      await fs.rm(abs, { force: true });
+    // 2. 远端已删除的文件从本地移除（进回收站）
+    for (const path of plan.localRemove) {
+      await this.trashVaultFile(path);
     }
 
-    // 3. 上传内容：本地文件 + 用户冲突决策
-    if (!plan.upload.length && !plan.localDelete.length) {
+    // 3. 推送：本地改动上传 + 本地已删除的文件通知远端删除
+    const pushFiles = plan.upload;
+    const pushDeletes = [...new Set(plan.remoteRemove)];
+    if (!pushFiles.length && !pushDeletes.length) {
       this.settings.lastSyncedCommit = plan.remoteHead;
       await this.saveSettings();
       return null;
@@ -225,23 +235,18 @@ export default class LifeOSPlugin extends Plugin {
 
     const now = new Date().toISOString().slice(0, 16).replace("T", " ");
     const summary = [
-      ...plan.upload.slice(0, 5).map((f) => f.path),
-      ...(plan.localDelete.slice(0, 3).map((p) => `删除:${p}`)),
+      ...pushFiles.slice(0, 5).map((f) => f.path),
+      ...(pushDeletes.slice(0, 3).map((p) => `删除:${p}`)),
     ].join("、");
-    const total = plan.upload.length + plan.localDelete.length;
+    const total = pushFiles.length + pushDeletes.length;
     const more = total > 8 ? ` 等 ${total} 个文件` : "";
     const msg = `sync: ${summary}${more}（${this.settings.deviceName} ${now}）`;
 
     try {
-      const result = await this.gh.pushCommit(
-        plan.upload,
-        plan.localDelete,
-        msg,
-        plan.remoteHead,
-      );
+      const result = await this.gh.pushCommit(pushFiles, pushDeletes, msg, plan.remoteHead);
       this.settings.lastSyncedCommit = result.commitSha;
       await this.saveSettings();
-      await this.audit("sync", `推送 ${plan.upload.length} 个文件、删除 ${plan.localDelete.length} 个`, result.commitSha, "GitHub API 返回 commit sha", true);
+      await this.audit("sync", `推送 ${pushFiles.length} 个文件、删除 ${pushDeletes.length} 个`, result.commitSha, "GitHub API 返回 commit sha", true);
       return result.commitSha;
     } catch (e: any) {
       if (e instanceof RemoteMovedError) {
@@ -251,13 +256,54 @@ export default class LifeOSPlugin extends Plugin {
     }
   }
 
+  /** 用 vault API 写文件（新建或覆盖），目录不存在时自动创建 */
+  private async writeVaultBinary(rel: string, data: Buffer): Promise<void> {
+    const { vault } = this.app;
+    const arrayBuf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+    const existing = vault.getAbstractFileByPath(rel);
+    try {
+      if (existing) {
+        await vault.modifyBinary(existing as any, arrayBuf);
+      } else {
+        // 确保父目录存在
+        const parent = rel.includes("/") ? rel.substring(0, rel.lastIndexOf("/")) : "";
+        if (parent) {
+          let cur = "";
+          for (const seg of parent.split("/")) {
+            cur = cur ? `${cur}/${seg}` : seg;
+            if (!vault.getAbstractFileByPath(cur)) {
+              await vault.createFolder(cur);
+            }
+          }
+        }
+        await vault.createBinary(rel, arrayBuf);
+      }
+    } catch {
+      // 兜底：直接 adapter 写（极少数 vault API 不覆盖的场景）
+      await (vault.adapter as any).writeBinary(rel, arrayBuf);
+    }
+  }
+
+  /** 删除本地文件进回收站，不行再退回安全改名 */
+  private async trashVaultFile(rel: string): Promise<void> {
+    const { vault, fileManager } = this.app;
+    const file = vault.getAbstractFileByPath(rel);
+    if (file) {
+      await fileManager.trashFile(file);
+      return;
+    }
+    if (await vault.adapter.exists(rel)) {
+      await this.tracker.removeLocal(rel);
+    }
+  }
+
   private openMergeModal() {
     if (!this.pendingConflicts.length) return;
     new MergeConflictModal(this.app, this, [...this.pendingConflicts], this.onMergeSave).open();
   }
 
-  /** 把本地版本另存为 conflict 副本 */
-  async saveConflictCopy(originalPath: string, content: string): Promise<void> {
+  /** 把本地版本另存为 conflict 副本（完成后才继续后续流程） */
+  async saveConflictCopy(originalPath: string, content: string): Promise<string> {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     const device = (this.settings.deviceName || "device").replace(/[^A-Za-z0-9._-]/g, "-");
     const dot = originalPath.lastIndexOf(".");
@@ -268,6 +314,7 @@ export default class LifeOSPlugin extends Plugin {
     const abs = `${(this.app.vault.adapter as any).basePath}/${copyPath}`;
     await fs.mkdir(abs.substring(0, abs.lastIndexOf("/")), { recursive: true });
     await fs.writeFile(abs, content, "utf-8");
+    return copyPath;
   }
 
   /** 强制以本地覆盖远端：先建备份分支，再覆盖 */

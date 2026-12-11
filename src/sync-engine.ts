@@ -25,8 +25,10 @@ export interface SyncPlan {
   upload: Array<{ path: string; content: Buffer }>;
   /** 远端改了、本地没改 → 拉取到本地 */
   pull: Array<{ path: string; remoteSha: string }>;
-  /** 远端删除了、本地没改 → 跟随删除本地 */
-  localDelete: string[];
+  /** 远端删除了、本地没改 → 从本地移除（不影响远端） */
+  localRemove: string[];
+  /** 本地删除了、远端没动 → 通知远端删除（不影响本地） */
+  remoteRemove: string[];
   /** 需要人工处理的冲突 */
   conflicts: ConflictItem[];
   /** 本轮推送要基于的远端 HEAD */
@@ -60,7 +62,8 @@ export class SyncPlanner {
 
     const upload: SyncPlan["upload"] = [];
     const pull: SyncPlan["pull"] = [];
-    const localDelete: string[] = [];
+    const localRemove: string[] = [];
+    const remoteRemove: string[] = [];
     const conflicts: ConflictItem[] = [];
 
     const allPaths = new Set<string>([
@@ -103,8 +106,8 @@ export class SyncPlanner {
             remoteContent: null,
           });
         } else {
-          // 本地没改、远端删了：跟随删除
-          localDelete.push(path);
+          // 本地没改、远端删了：本地移除（不推远端，远端本来就没有了）
+          localRemove.push(path);
         }
         continue;
       }
@@ -122,8 +125,8 @@ export class SyncPlanner {
             remoteContent: await this.fetchText(remoteRef!.sha),
           });
         } else {
-          // 本地删了、远端没动：跟随删除（上传删除标记）
-          localDelete.push(path);
+          // 本地删了、远端没动：通知远端删除（本地已经没有了）
+          remoteRemove.push(path);
         }
         continue;
       }
@@ -201,7 +204,8 @@ export class SyncPlanner {
     return {
       upload,
       pull,
-      localDelete,
+      localRemove,
+      remoteRemove,
       conflicts,
       remoteHead: remote.commitSha,
       firstSync: !hasBase,

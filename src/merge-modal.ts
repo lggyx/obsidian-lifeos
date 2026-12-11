@@ -73,7 +73,6 @@ export class MergeConflictModal extends Modal {
       const delBtn = actions.createEl("button", { text: "确认删除", cls: "lifeos-btn" });
       delBtn.addEventListener("click", () => {
         this.currentResolved = null;
-        this.currentResolved = null;
         new Notice("已选择删除该文件");
         this.renderEditorState();
       });
@@ -150,7 +149,14 @@ export class MergeConflictModal extends Modal {
       // 以带冲突标记的版本为起点，用户可直接编辑
       return renderConflictMarkers(item.path, item.outcome);
     }
-    return item.localContent ?? "";
+    // add-add / binary：显示双方内容对比，用户在此基础上取舍
+    if (item.kind === "add-add" && item.localContent !== null && item.remoteContent !== null) {
+      return (
+        `<<<<<<< 本地 (lifeos)\n${item.localContent}\n` +
+        `=======\n${item.remoteContent}\n>>>>>>> 远端 (${item.path})`
+      );
+    }
+    return item.localContent ?? item.remoteContent ?? "";
   }
 
   private syncEditor() {
@@ -162,12 +168,14 @@ export class MergeConflictModal extends Modal {
     if (this.editorEl) this.editorEl.placeholder = "（该文件将被删除）";
   }
 
-  private saveCurrent(finish = false) {
+  private async saveCurrent(finish = false) {
     const item = this.conflicts[this.current];
     this.decisions = this.decisions.filter((d) => d.path !== item.path);
     this.decisions.push({ path: item.path, resolved: this.currentResolved });
     if (this.pendingCopy !== null && this.currentResolved !== null) {
-      this.plugin.saveConflictCopy(item.path, this.pendingCopy);
+      // 等副本写完再继续，避免与后续重算计划的竞态
+      const copyPath = await this.plugin.saveConflictCopy(item.path, this.pendingCopy);
+      new Notice(`本地版本已另存为 ${copyPath}`);
       this.pendingCopy = null;
     }
     if (!finish) {

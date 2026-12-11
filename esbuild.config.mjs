@@ -6,7 +6,7 @@ const prod = process.argv[2] === "production";
 await esbuild.build({
   entryPoints: ["src/main.ts"],
   bundle: true,
-  external: ["obsidian", "electron"],
+  external: ["obsidian", "electron", "fs", "fs/promises", "crypto", "http", "path"],
   platform: "node",
   format: "cjs",
   target: "es2022",

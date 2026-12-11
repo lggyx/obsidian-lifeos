@@ -43,6 +43,8 @@ const DEFAULT_IGNORES = [
   "07-收集箱/",
   // 敏感文件：token / 密钥 / 同步快照 永不同步
   ".obsidian/plugins/lifeos/snapshot.json",
+  // 审计日志：本地记录，不同步（避免每次同步写日志又触发下次同步）
+  "AUDIT-LOG.jsonl",
 ];
 
 export class ChangeTracker {
@@ -119,6 +121,16 @@ export class ChangeTracker {
     };
     await walk(this.vaultPath);
     return result;
+  }
+
+  /** 删除本地文件时优先走回收站，失败才永久删除 */
+  async removeLocal(rel: string): Promise<void> {
+    const abs = path.join(this.vaultPath, rel);
+    try {
+      await fs.rename(abs, abs + ".lifeos-trash-" + Date.now());
+    } catch {
+      await fs.rm(abs, { force: true });
+    }
   }
 
   private isIgnored(rel: string, patterns: string[]): boolean {

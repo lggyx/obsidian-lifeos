@@ -120,22 +120,30 @@ export class LifeOSView extends ItemView {
     }
     container.setText("检查中…");
     try {
-      const [remote, changes] = await Promise.all([
-        this.plugin.gh.check(),
-        this.plugin.tracker.diff(),
-      ]);
-      container.empty();
-
+      const remote = await this.plugin.gh.check();
       if (!remote.reachable) {
+        container.empty();
         container.createEl("div", { cls: "lifeos-git-dirty", text: `远端不可达：${remote.message}` });
         return;
       }
 
-      const total = changes.modified.length + changes.deleted.length;
+      // 直接对比本地与远端树（与同步计划、变更详情同一口径）
+      const localFiles = await this.plugin.tracker.scanWithContents();
+      const remoteSnap = await this.plugin.gh.getSnapshot();
+      let changed = 0;
+      const allPaths = new Set<string>([...localFiles.keys(), ...remoteSnap.files.keys()]);
+      for (const p of allPaths) {
+        const l = localFiles.get(p);
+        const r = remoteSnap.files.get(p);
+        const lSha = l ? this.plugin.tracker.gitBlobSha(l) : null;
+        if (lSha !== (r?.sha ?? null)) changed++;
+      }
+
+      container.empty();
       const status = container.createDiv({ cls: "lifeos-git-status" });
       status.createEl("span", {
-        cls: total ? "lifeos-git-dirty" : "lifeos-git-clean",
-        text: total ? `${total} 个文件待同步` : "与本地快照一致 ✓",
+        cls: changed ? "lifeos-git-dirty" : "lifeos-git-clean",
+        text: changed ? `${changed} 个文件待同步` : "本地与远端一致 ✓",
       });
       if (remote.branchSha) {
         status.createEl("span", { cls: "lifeos-git-ahead", text: `远端 ${remote.branchSha.slice(0, 7)}` });

@@ -12,6 +12,8 @@
 ## 功能
 
 - 侧栏 LifeOS 仪表盘：显示日期、今日日程、待办、快速入口和收集箱数量。
+- 变更详情：逐文件查看本地与远端差异，文本文件支持逐行 diff。
+- 仅支持桌面端（依赖 Node.js 文件系统与本地 OAuth 回调服务）。
 - Google Calendar：通过 OAuth 授权，读取所选日历的今日日程。
 - Google Tasks：读取待办并在 Obsidian 中标记完成；该操作会修改 Google Tasks 中的任务。
 - GitHub 同步：通过 GitHub Git Data API 将 vault 变更和删除推送到指定分支，可选择定时自动同步。

@@ -127,6 +127,29 @@ const SCOPES = [
   "https://www.googleapis.com/auth/tasks",
 ];
 
+/** 解析 Google 的事件时间：dateTime 用 Date 解析；date 只有年月日，按本地零点解析（避免 UTC 偏移） */
+function parseEventTime(t: any): Date {
+  if (t?.dateTime) return new Date(t.dateTime);
+  const s: string = t?.date ?? "";
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Date(s);
+}
+
+/** 事件是否与某一天有交集（跨天事件在它覆盖的每一天都为 true） */
+export function eventOverlapsDay(ev: CalendarEvent, day: Date): boolean {
+  const dayStart = new Date(day);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  return eventOverlapsRange(ev, dayStart, dayEnd);
+}
+
+/** 事件是否与某个时间区间有交集（区间左闭右开） */
+export function eventOverlapsRange(ev: CalendarEvent, start: Date, end: Date): boolean {
+  return ev.start.getTime() < end.getTime() && ev.end.getTime() > start.getTime();
+}
+
 export class GoogleAuth {
   constructor(
     private getClientId: () => string,
@@ -272,8 +295,11 @@ export class GoogleCalendar {
   async todayEvents(calendarIds: string[]): Promise<CalendarEvent[]> {
     const now = new Date();
     const start = new Date(now); start.setHours(0, 0, 0, 0);
-    const end = new Date(now); end.setHours(23, 59, 59, 999);
-    return this.rangeEvents(calendarIds, start, end);
+    const end = new Date(start); end.setDate(end.getDate() + 1);
+    // 向前多取 31 天，兜住开始于今天之前、仍跨到今天的跨天事件
+    const fetchStart = new Date(start); fetchStart.setDate(fetchStart.getDate() - 31);
+    const all = await this.rangeEvents(calendarIds, fetchStart, end, 500);
+    return all.filter((e) => eventOverlapsRange(e, start, end));
   }
 
   /** 拉取任意时间段的日程（时间视图用） */
@@ -296,8 +322,8 @@ export class GoogleCalendar {
         all.push({
           id: ev.id,
           title: ev.summary ?? "(无标题)",
-          start: new Date(ev.start.dateTime ?? ev.start.date),
-          end: new Date(ev.end.dateTime ?? ev.end.date),
+          start: parseEventTime(ev.start),
+          end: parseEventTime(ev.end),
           allDay: !ev.start.dateTime,
           location: ev.location,
           htmlLink: ev.htmlLink,

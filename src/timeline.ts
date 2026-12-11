@@ -4,6 +4,7 @@
 import { ItemView, WorkspaceLeaf, Notice } from "obsidian";
 import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
+import { eventOverlapsDay, eventOverlapsRange } from "./google";
 import {
   loadProjects, loadOrgs, loadMeetingNotes, loadReports, loadRecentNotes,
   ProjectInfo,
@@ -390,7 +391,15 @@ export class TimelineView extends ItemView {
 
     wrap.createEl("div", { text: "加载日程中…", cls: "lifeos-placeholder" });
     try {
-      this.events = await this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, range.start, range.end);
+      // 向前多取 31 天，兜住开始于范围之前、仍跨进当前范围的跨天事件
+      const fetchStart = new Date(range.start);
+      fetchStart.setDate(fetchStart.getDate() - 31);
+      this.events = await this.plugin.calendar.rangeEvents(
+        this.plugin.settings.calendarIds,
+        fetchStart,
+        range.end,
+        2500,
+      );
     } catch (e: any) {
       wrap.empty();
       wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });
@@ -400,10 +409,10 @@ export class TimelineView extends ItemView {
     wrap.empty();
     wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });
 
-    if (this.scale === "day") this.renderDayGrid(wrap);
-    else if (this.scale === "week") this.renderWeekGrid(wrap);
-    else if (this.scale === "month") this.renderMonthGrid(wrap);
-    else this.renderYearGrid(wrap);
+    if (this.scale === "day") this.renderDayGrid(wrap, range);
+    else if (this.scale === "week") this.renderWeekGrid(wrap, range);
+    else if (this.scale === "month") this.renderMonthGrid(wrap, range);
+    else this.renderYearGrid(wrap, range);
   }
 
   private eventColor(ev: CalendarEvent): string {
@@ -418,25 +427,28 @@ export class TimelineView extends ItemView {
     }
   }
 
-  private renderDayGrid(wrap: HTMLElement) {
-    if (!this.events.length) {
+  private renderDayGrid(wrap: HTMLElement, range: { start: Date; end: Date }) {
+    const dayEvents = this.events.filter((e) => eventOverlapsRange(e, range.start, range.end));
+    if (!dayEvents.length) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "今天没有日程 🎉" });
       return;
     }
     const list = wrap.createDiv({ cls: "lifeos-tl-daylist" });
-    for (const ev of this.events) {
+    for (const ev of dayEvents) {
       const row = list.createDiv({ cls: `lifeos-tl-event ${this.eventColor(ev)}` });
       const time = row.createSpan({ cls: "lifeos-tl-evtime", text: ev.allDay ? "全天" : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}` });
-      const title = row.createSpan({ cls: "lifeos-tl-evtitle", text: ev.title });
+      row.createSpan({ cls: "lifeos-tl-evtitle", text: ev.title });
       if (!ev.allDay) {
         row.createSpan({ cls: "lifeos-tl-evdur", text: `${Math.max(1, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000))}min` });
+      } else if (ev.start.getTime() < range.start.getTime() || ev.end.getTime() > range.end.getTime()) {
+        row.createSpan({ cls: "lifeos-tl-evdur", text: "跨天" });
       }
       row.addEventListener("click", () => this.openEvent(ev));
     }
-    this.renderTimeSummary(wrap);
+    this.renderTimeSummary(wrap, range);
   }
 
-  private renderWeekGrid(wrap: HTMLElement) {
+  private renderWeekGrid(wrap: HTMLElement, range: { start: Date; end: Date }) {
     const grid = wrap.createDiv({ cls: "lifeos-tl-weekgrid" });
     const start = this.dateRange().start;
     const dayNames = ["一", "二", "三", "四", "五", "六", "日"];
@@ -445,21 +457,26 @@ export class TimelineView extends ItemView {
       const col = grid.createDiv({ cls: "lifeos-tl-weekcol" });
       const today = new Date().toDateString() === day.toDateString();
       if (today) col.addClass("is-today");
-      const head = col.createDiv({ cls: "lifeos-tl-weekhead", text: `周${dayNames[i]} ${day.getMonth() + 1}/${day.getDate()}` });
-      const dayEvents = this.events.filter(
-        (e) => e.start.toDateString() === day.toDateString(),
-      );
+      col.createDiv({ cls: "lifeos-tl-weekhead", text: `周${dayNames[i]} ${day.getMonth() + 1}/${day.getDate()}` });
+      const dayStart = new Date(day); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1);
+      const dayEvents = this.events.filter((e) => eventOverlapsDay(e, day));
       for (const ev of dayEvents) {
         const block = col.createDiv({ cls: `lifeos-tl-weekblock ${this.eventColor(ev)}` });
-        block.setText(ev.allDay ? `☐ ${ev.title}` : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")} ${ev.title}`);
+        // 跨天事件：在覆盖的每一天都显示，用 ⋯ 标记延续
+        const continues = ev.start.getTime() < dayStart.getTime();
+        const continuesAfter = ev.end.getTime() > dayEnd.getTime();
+        const prefix = continues ? "⋯ " : "";
+        const suffix = continuesAfter ? " ⋯" : "";
+        block.setText(`${prefix}${ev.allDay ? ev.title : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")} ${ev.title}`}${suffix}`);
         block.addEventListener("click", () => this.openEvent(ev));
       }
       if (!dayEvents.length) col.createDiv({ cls: "lifeos-tl-weekempty", text: "—" });
     }
-    this.renderTimeSummary(wrap);
+    this.renderTimeSummary(wrap, range);
   }
 
-  private renderMonthGrid(wrap: HTMLElement) {
+  private renderMonthGrid(wrap: HTMLElement, range: { start: Date; end: Date }) {
     const grid = wrap.createDiv({ cls: "lifeos-tl-monthgrid" });
     // 周一开头表头
     for (const n of ["一", "二", "三", "四", "五", "六", "日"]) {
@@ -474,30 +491,51 @@ export class TimelineView extends ItemView {
       const cell = grid.createDiv({ cls: "lifeos-tl-monthcell" });
       if (date.toDateString() === new Date().toDateString()) cell.addClass("is-today");
       cell.createSpan({ cls: "lifeos-tl-monthday", text: String(d) });
-      const dayEvents = this.events.filter((e) => e.start.toDateString() === date.toDateString());
+      const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1);
+      const dayEvents = this.events.filter((e) => eventOverlapsDay(e, date));
       for (const ev of dayEvents.slice(0, 3)) {
+        const continues = ev.start.getTime() < dayStart.getTime();
+        const continuesAfter = ev.end.getTime() > dayEnd.getTime();
         cell.createDiv({
           cls: `lifeos-tl-monthevent ${this.eventColor(ev)}`,
-          text: ev.allDay ? ev.title : ev.title,
+          text: `${continues ? "⋯ " : ""}${ev.title}${continuesAfter ? " ⋯" : ""}`,
         }).addEventListener("click", () => this.openEvent(ev));
       }
       if (dayEvents.length > 3) cell.createDiv({ cls: "lifeos-tl-monthmore", text: `+${dayEvents.length - 3}` });
     }
-    this.renderTimeSummary(wrap);
+    this.renderTimeSummary(wrap, range);
   }
 
-  private renderYearGrid(wrap: HTMLElement) {
+  private renderYearGrid(wrap: HTMLElement, range: { start: Date; end: Date }) {
     const { start } = this.dateRange();
     const grid = wrap.createDiv({ cls: "lifeos-tl-yeargrid" });
     const monthNames = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
-    const maxPerDay = Math.max(1, ...this.events.reduce((m, ev) => { const k = ev.start.toDateString(); m.set(k, (m.get(k) ?? 0) + 1); return m; }, new Map<string, number>()).values());
+
+    // 按“事件覆盖的每一天”计数，跨天事件在每一天都计入
+    const countByDay = new Map<string, number>();
+    const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const yearEnd = new Date(start.getFullYear() + 1, 0, 1);
+    for (const ev of this.events) {
+      const from = new Date(Math.max(ev.start.getTime(), start.getTime()));
+      from.setHours(0, 0, 0, 0);
+      const to = new Date(Math.min(ev.end.getTime(), yearEnd.getTime()));
+      const cursor = new Date(from);
+      while (cursor.getTime() < to.getTime()) {
+        const k = dayKey(cursor);
+        countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
+        cursor.setDate(cursor.getDate() + 1);
+      }
+    }
+    const maxPerDay = Math.max(1, ...countByDay.values());
+
     for (let mo = 0; mo < 12; mo++) {
       const col = grid.createDiv({ cls: "lifeos-tl-yearcol" });
       col.createDiv({ cls: "lifeos-tl-yearmonth", text: monthNames[mo] });
       const days = new Date(start.getFullYear(), mo + 1, 0).getDate();
       for (let d = 1; d <= days; d++) {
         const date = new Date(start.getFullYear(), mo, d);
-        const count = this.events.filter((e) => e.start.toDateString() === date.toDateString()).length;
+        const count = countByDay.get(dayKey(date)) ?? 0;
         const level = count === 0 ? 0 : Math.ceil((count / maxPerDay) * 4);
         col.createDiv({ cls: `lifeos-tl-yearcell heat-${level}` });
       }
@@ -507,14 +545,20 @@ export class TimelineView extends ItemView {
     legend.createSpan({ text: "少" });
     for (const lv of [0, 1, 2, 3, 4]) legend.createDiv({ cls: `lifeos-tl-yearcell heat-${lv}` });
     legend.createSpan({ text: "多" });
-    this.renderTimeSummary(wrap);
+    this.renderTimeSummary(wrap, range);
   }
 
-  private renderTimeSummary(wrap: HTMLElement) {
-    const totalMin = this.events.reduce((s, e) => s + Math.max(0, (e.end.getTime() - e.start.getTime()) / 60000), 0);
-    const meetings = this.events.filter((e) => /会|meeting|会议/i.test(e.title)).length;
+  private renderTimeSummary(wrap: HTMLElement, range: { start: Date; end: Date }) {
+    // 只统计与当前时段有交集的事件，并把时长裁剪到时段内
+    const overlapping = this.events.filter((e) => eventOverlapsRange(e, range.start, range.end));
+    const totalMin = overlapping.reduce((sum, e) => {
+      const from = Math.max(e.start.getTime(), range.start.getTime());
+      const to = Math.min(e.end.getTime(), range.end.getTime());
+      return sum + Math.max(0, (to - from) / 60000);
+    }, 0);
+    const meetings = overlapping.filter((e) => /会|meeting|会议/i.test(e.title)).length;
     const summary = wrap.createDiv({ cls: "lifeos-tl-summary" });
-    summary.createSpan({ text: `共 ${this.events.length} 个日程` });
+    summary.createSpan({ text: `共 ${overlapping.length} 个日程` });
     summary.createSpan({ text: `合计 ${(totalMin / 60).toFixed(1)} 小时` });
     summary.createSpan({ text: `会议 ${meetings} 个` });
   }

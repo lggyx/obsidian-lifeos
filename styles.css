@@ -883,3 +883,197 @@
 .lifeos-legacy h3 {
   margin-top: 0;
 }
+
+/* ===== 项目甘特图 ===== */
+.lifeos-gantt-legend {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 10px;
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.lifeos-gantt-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lifeos-gantt {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  overflow: hidden;
+}
+.lifeos-gantt-row {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  align-items: center;
+  min-height: 34px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.lifeos-gantt-row:last-child { border-bottom: none; }
+.lifeos-gantt-header {
+  background: var(--background-primary);
+  min-height: 28px;
+}
+.lifeos-gantt-header .lifeos-gantt-label {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.lifeos-gantt-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 0.85em;
+  cursor: pointer;
+  border-right: 1px solid var(--background-modifier-border);
+  overflow: hidden;
+}
+.lifeos-gantt-label:hover { background: var(--background-modifier-hover); }
+.lifeos-gantt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lifeos-gantt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-faint);
+}
+.lifeos-gantt-dot.is-active { background: var(--text-success, #7fb069); }
+.lifeos-gantt-dot.is-paused { background: var(--text-warning, #e0a458); }
+.lifeos-gantt-dot.is-completed { background: var(--text-accent); }
+.lifeos-gantt-dot.is-archived { background: var(--text-faint); }
+.lifeos-gantt-toggle {
+  margin-left: auto;
+  font-size: 0.75em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.lifeos-gantt-track {
+  position: relative;
+  height: 100%;
+  min-height: 32px;
+}
+.lifeos-gantt-month {
+  position: absolute;
+  top: 4px;
+  font-size: 0.72em;
+  color: var(--text-muted);
+  padding-left: 4px;
+  border-left: 1px dashed var(--background-modifier-border);
+  height: 22px;
+  white-space: nowrap;
+}
+.lifeos-gantt-bar {
+  position: absolute;
+  top: 9px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+  min-width: 4px;
+}
+.lifeos-gantt-bar.is-active { background: color-mix(in srgb, var(--text-success, #7fb069) 40%, var(--background-modifier-border)); }
+.lifeos-gantt-bar.is-paused { background: color-mix(in srgb, var(--text-warning, #e0a458) 40%, var(--background-modifier-border)); }
+.lifeos-gantt-bar.is-completed { background: color-mix(in srgb, var(--text-accent) 40%, var(--background-modifier-border)); }
+.lifeos-gantt-bar.is-overdue { outline: 1px solid var(--text-error); }
+.lifeos-gantt-fill {
+  height: 100%;
+  background: var(--text-success, #7fb069);
+  opacity: 0.85;
+  border-radius: 4px 0 0 4px;
+}
+.lifeos-gantt-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--interactive-accent);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.lifeos-gantt-tasks.is-hidden { display: none; }
+.lifeos-gantt-taskrow {
+  min-height: 26px;
+  background: var(--background-primary);
+}
+.lifeos-gantt-taskrow .lifeos-gantt-label {
+  padding-left: 26px;
+  font-size: 0.78em;
+  color: var(--text-muted);
+  cursor: default;
+}
+.lifeos-gantt-taskbar {
+  position: absolute;
+  top: 9px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--text-accent);
+  opacity: 0.55;
+  min-width: 3px;
+}
+
+/* ===== 画板预览 ===== */
+.lifeos-canvas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.lifeos-canvas-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+  padding: 10px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.lifeos-canvas-card:hover { background: var(--background-modifier-hover); }
+.lifeos-canvas-preview {
+  position: relative;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  overflow: hidden;
+  color: var(--text-muted);
+}
+.lifeos-canvas-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.lifeos-canvas-node {
+  position: absolute;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-muted) 25%, transparent);
+  border: 1px solid var(--background-modifier-border);
+  font-size: 7px;
+  line-height: 1.1;
+  color: var(--text-normal);
+  overflow: hidden;
+  padding: 1px 2px;
+  pointer-events: none;
+}
+.lifeos-canvas-node.color-1 { background: color-mix(in srgb, #e93147 55%, transparent); }
+.lifeos-canvas-node.color-2 { background: color-mix(in srgb, #ec7500 55%, transparent); }
+.lifeos-canvas-node.color-3 { background: color-mix(in srgb, #e0ac00 55%, transparent); }
+.lifeos-canvas-node.color-4 { background: color-mix(in srgb, #08b94e 55%, transparent); }
+.lifeos-canvas-node.color-5 { background: color-mix(in srgb, #00bfbc 55%, transparent); }
+.lifeos-canvas-node.color-6 { background: color-mix(in srgb, #7852ee 55%, transparent); }
+.lifeos-canvas-name {
+  margin-top: 8px;
+  font-weight: 600;
+  font-size: 0.9em;
+}
+.lifeos-canvas-meta {
+  margin-top: 2px;
+  font-size: 0.75em;
+  color: var(--text-muted);
+}

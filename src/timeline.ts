@@ -6,8 +6,8 @@ import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
 import { eventOverlapsDay, eventOverlapsRange } from "./google";
 import {
-  loadProjects, loadOrgs, loadMeetingNotes, loadReports, loadRecentNotes,
-  ProjectInfo,
+  loadProjects, loadOrgs, loadMeetingNotes, loadReports, loadRecentNotes, loadCanvases,
+  ProjectInfo, CanvasPreview, parseLooseDate,
 } from "./vault-data";
 import { generateReport, ReportKind, reportExists } from "./report";
 import { computeFileChanges, ChangesModal } from "./changes";
@@ -15,7 +15,7 @@ import { computeFileChanges, ChangesModal } from "./changes";
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "time" | "projects" | "meetings" | "reports";
+type Tab = "overview" | "time" | "projects" | "canvas" | "meetings" | "reports";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -69,6 +69,7 @@ export class TimelineView extends ItemView {
       case "overview": await this.renderOverviewTab(root); break;
       case "time": await this.renderTimeTab(root); break;
       case "projects": await this.renderProjectsTab(root); break;
+      case "canvas": await this.renderCanvasTab(root); break;
       case "meetings": await this.renderMeetingsTab(root); break;
       case "reports": await this.renderReportsTab(root); break;
     }
@@ -82,7 +83,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["time", "时间"], ["projects", "项目组织"], ["meetings", "会议"], ["reports", "复盘与知识库"],
+      ["overview", "概览"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["reports", "复盘与知识库"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -572,7 +573,7 @@ export class TimelineView extends ItemView {
     summary.createSpan({ text: `会议 ${meetings} 个` });
   }
 
-  // ============ 项目组织标签 ============
+  // ============ 项目组织标签（甘特图） ============
   private async renderProjectsTab(root: HTMLElement) {
     const wrap = root.createDiv({ cls: "lifeos-tl-body" });
     wrap.createEl("h3", { text: "项目与组织", cls: "lifeos-tl-heading" });
@@ -583,34 +584,118 @@ export class TimelineView extends ItemView {
     wrap.empty();
     wrap.createEl("h3", { text: "项目与组织", cls: "lifeos-tl-heading" });
 
-    // 项目按状态分组
-    const groups: Array<[string, ProjectInfo[]]> = [
-      ["进行中", projects.filter((p) => p.status === "active")],
-      ["暂停", projects.filter((p) => p.status === "paused")],
-      ["已完成", projects.filter((p) => p.status === "completed")],
-      ["归档", projects.filter((p) => p.status === "archived")],
-    ];
-    for (const [label, list] of groups) {
-      if (!list.length) continue;
-      wrap.createEl("h4", { text: `${label}（${list.length}）`, cls: "lifeos-tl-grouphead" });
-      const grid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
-      for (const p of list) {
-        const card = grid.createDiv({ cls: `lifeos-tl-projcard ${STATUS_CLS[p.status] ?? ""}` });
-        card.createDiv({ cls: "lifeos-tl-projname", text: p.name });
-        const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
-        if (p.priority != null) meta.createSpan({ text: `P${p.priority}` });
-        if (p.role) meta.createSpan({ text: p.role });
-        if (p.due) {
-          const days = Math.ceil((new Date(p.due).getTime() - Date.now()) / 86400000);
-          meta.createSpan({ cls: days < 3 && days >= 0 ? "lifeos-tl-due-soon" : "", text: days >= 0 ? `${days} 天后截止` : `逾期 ${-days} 天` });
+    const visible = projects.filter((p) => p.status !== "archived");
+    const today = Date.now();
+    const dates: number[] = [today];
+    for (const p of visible) {
+      const c = parseLooseDate(p.created);
+      const d = parseLooseDate(p.due);
+      if (c) dates.push(c);
+      if (d) dates.push(d);
+      for (const t of p.ganttTasks) { dates.push(t.start); dates.push(t.end); }
+    }
+
+    if (!visible.length) {
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: "01-项目 中还没有带 frontmatter 的项目笔记" });
+    } else {
+      let dStart = Math.min(...dates);
+      let dEnd = Math.max(...dates);
+      if (dEnd - dStart < 14 * 86400000) dEnd = dStart + 14 * 86400000;
+      dStart -= 3 * 86400000;
+      dEnd += 7 * 86400000;
+      const span = Math.max(1, dEnd - dStart);
+      const pct = (t: number) => ((t - dStart) / span) * 100;
+
+      // 图例
+      const legend = wrap.createDiv({ cls: "lifeos-gantt-legend" });
+      for (const [status, label] of [["active", "进行中"], ["paused", "暂停"], ["completed", "已完成"]] as const) {
+        const item = legend.createSpan({ cls: "lifeos-gantt-legend-item" });
+        item.createSpan({ cls: `lifeos-gantt-dot ${STATUS_CLS[status]}` });
+        item.createSpan({ text: label });
+      }
+
+      const gantt = wrap.createDiv({ cls: "lifeos-gantt" });
+
+      // 月份刻度表头
+      const header = gantt.createDiv({ cls: "lifeos-gantt-row lifeos-gantt-header" });
+      header.createDiv({ cls: "lifeos-gantt-label", text: "项目" });
+      const headTrack = header.createDiv({ cls: "lifeos-gantt-track" });
+      const cursor = new Date(dStart);
+      cursor.setDate(1);
+      cursor.setHours(0, 0, 0, 0);
+      while (cursor.getTime() < dEnd) {
+        const label = headTrack.createDiv({
+          cls: "lifeos-gantt-month",
+          text: `${cursor.getMonth() + 1}月`,
+        });
+        label.style.left = `${Math.max(0, pct(cursor.getTime()))}%`;
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+
+      for (const p of visible) {
+        const block = gantt.createDiv({ cls: "lifeos-gantt-block" });
+        const row = block.createDiv({ cls: "lifeos-gantt-row" });
+
+        const label = row.createDiv({ cls: "lifeos-gantt-label" });
+        label.createSpan({ cls: `lifeos-gantt-dot ${STATUS_CLS[p.status] ?? ""}` });
+        label.createSpan({ cls: "lifeos-gantt-name", text: p.name });
+        if (p.ganttTasks.length) {
+          const toggle = label.createEl("button", { text: `任务 ${p.ganttTasks.length}`, cls: "lifeos-gantt-toggle" });
+          toggle.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const tasksEl = block.querySelector(".lifeos-gantt-tasks") as HTMLElement | null;
+            if (tasksEl) {
+              const hidden = tasksEl.hasClass("is-hidden");
+              if (hidden) tasksEl.removeClass("is-hidden");
+              else tasksEl.addClass("is-hidden");
+            }
+          });
         }
+        label.addEventListener("click", () => this.app.workspace.openLinkText(p.path, "", false));
+
+        const track = row.createDiv({ cls: "lifeos-gantt-track" });
+
+        // 项目条：created → due（无 due 用今天，无 created 用 mtime）
+        const startMs = parseLooseDate(p.created) ?? p.mtime;
+        const dueMs = parseLooseDate(p.due);
+        let endMs = dueMs ?? Math.max(startMs, today);
+        if (endMs < startMs) endMs = startMs + 86400000;
+        const left = pct(Math.max(startMs, dStart));
+        const right = pct(Math.min(endMs, dEnd));
+        const bar = track.createDiv({ cls: `lifeos-gantt-bar ${STATUS_CLS[p.status] ?? ""}` });
+        bar.style.left = `${left}%`;
+        bar.style.width = `${Math.max(1, right - left)}%`;
+        bar.setAttribute("title", `${p.name}${p.taskTotal ? ` · ${p.taskDone}/${p.taskTotal} 任务` : ""}`);
         if (p.taskTotal) {
-          const pct = Math.round((p.taskDone / p.taskTotal) * 100);
-          const barWrap = card.createDiv({ cls: "lifeos-tl-progress" });
-          barWrap.createDiv({ cls: "lifeos-tl-progress-fill", attr: { style: `width:${pct}%` } });
-          card.createSpan({ cls: "lifeos-tl-projtasks", text: `${p.taskDone}/${p.taskTotal} 任务` });
+          const fill = bar.createDiv({ cls: "lifeos-gantt-fill" });
+          fill.style.width = `${Math.round((p.taskDone / p.taskTotal) * 100)}%`;
         }
-        card.addEventListener("click", () => this.app.workspace.openLinkText(p.path, "", false));
+        if (dueMs && dueMs < today && p.status === "active") {
+          bar.addClass("is-overdue");
+        }
+
+        // 今天标记
+        const todayLine = track.createDiv({ cls: "lifeos-gantt-today" });
+        todayLine.style.left = `${Math.max(0, Math.min(100, pct(today)))}%`;
+
+        // Mermaid gantt 解析出的子任务
+        if (p.ganttTasks.length) {
+          const tasksWrap = block.createDiv({ cls: "lifeos-gantt-tasks" });
+          for (const t of p.ganttTasks) {
+            const trow = tasksWrap.createDiv({ cls: "lifeos-gantt-row lifeos-gantt-taskrow" });
+            trow.createDiv({
+              cls: "lifeos-gantt-label lifeos-gantt-tasklabel",
+              text: t.section ? `${t.section} / ${t.name}` : t.name,
+            });
+            const ttrack = trow.createDiv({ cls: "lifeos-gantt-track" });
+            const tLeft = pct(Math.max(t.start, dStart));
+            const tRight = pct(Math.min(t.end, dEnd));
+            const tbar = ttrack.createDiv({ cls: "lifeos-gantt-taskbar" });
+            tbar.style.left = `${tLeft}%`;
+            tbar.style.width = `${Math.max(0.5, tRight - tLeft)}%`;
+            tbar.setAttribute("title", `${t.name}`);
+          }
+        }
       }
     }
 
@@ -628,6 +713,84 @@ export class TimelineView extends ItemView {
     }
     if (!projects.length && !orgs.length) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "01-项目 与 02-组织 中还没有带 frontmatter 的笔记" });
+    }
+  }
+
+  // ============ 画板标签 ============
+  private async renderCanvasTab(root: HTMLElement) {
+    const wrap = root.createDiv({ cls: "lifeos-tl-body" });
+    wrap.createEl("h3", { text: "画板", cls: "lifeos-tl-heading" });
+    wrap.createEl("div", { text: "读取画板…", cls: "lifeos-placeholder" });
+
+    const canvases: CanvasPreview[] = await loadCanvases(this.app);
+    wrap.empty();
+    wrap.createEl("h3", { text: "画板", cls: "lifeos-tl-heading" });
+
+    if (!canvases.length) {
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: "vault 里还没有 .canvas 画板文件" });
+      return;
+    }
+
+    const grid = wrap.createDiv({ cls: "lifeos-canvas-grid" });
+    const W = 264, H = 150, PAD = 8;
+
+    for (const c of canvases) {
+      const card = grid.createDiv({ cls: "lifeos-canvas-card" });
+      const preview = card.createDiv({ cls: "lifeos-canvas-preview" });
+      preview.style.width = `${W}px`;
+      preview.style.height = `${H}px`;
+
+      const bw = Math.max(1, c.bounds.maxX - c.bounds.minX);
+      const bh = Math.max(1, c.bounds.maxY - c.bounds.minY);
+      const scale = Math.min((W - PAD * 2) / bw, (H - PAD * 2) / bh);
+      const offX = PAD + (W - PAD * 2 - bw * scale) / 2 - c.bounds.minX * scale;
+      const offY = PAD + (H - PAD * 2 - bh * scale) / 2 - c.bounds.minY * scale;
+
+      // 连线（SVG）
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("width", String(W));
+      svg.setAttribute("height", String(H));
+      svg.addClass("lifeos-canvas-edges");
+      const center = (id: string) => {
+        const n = c.nodes.find((x) => x.id === id);
+        if (!n) return null;
+        return { x: offX + (n.x + n.width / 2) * scale, y: offY + (n.y + n.height / 2) * scale };
+      };
+      for (const e of c.edges) {
+        const a = center(e.from);
+        const b = center(e.to);
+        if (!a || !b) continue;
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", String(a.x));
+        line.setAttribute("y1", String(a.y));
+        line.setAttribute("x2", String(b.x));
+        line.setAttribute("y2", String(b.y));
+        line.setAttribute("stroke", "currentColor");
+        line.setAttribute("stroke-width", "1");
+        line.setAttribute("opacity", "0.35");
+        svg.appendChild(line);
+      }
+      preview.appendChild(svg);
+
+      // 节点色块
+      for (const n of c.nodes) {
+        const el = preview.createDiv({ cls: `lifeos-canvas-node color-${n.color ?? "0"}` });
+        const w = Math.max(6, n.width * scale);
+        const h = Math.max(4, n.height * scale);
+        el.style.left = `${offX + n.x * scale}px`;
+        el.style.top = `${offY + n.y * scale}px`;
+        el.style.width = `${w}px`;
+        el.style.height = `${h}px`;
+        if (w >= 48 && h >= 16) el.setText(n.text);
+        el.setAttribute("title", n.text);
+      }
+
+      card.createDiv({ cls: "lifeos-canvas-name", text: c.name });
+      card.createDiv({
+        cls: "lifeos-canvas-meta",
+        text: `${c.nodes.length} 节点 · ${c.edges.length} 连线 · ${new Date(c.mtime).toISOString().slice(5, 10)} 更新`,
+      });
+      card.addEventListener("click", () => this.app.workspace.openLinkText(c.path, "", false));
     }
   }
 

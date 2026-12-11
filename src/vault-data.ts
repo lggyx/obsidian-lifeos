@@ -4,6 +4,13 @@
 import { TFile, TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
 
+export interface GanttTask {
+  name: string;
+  section?: string;
+  start: number;   // epoch ms
+  end: number;
+}
+
 export interface ProjectInfo {
   path: string;
   name: string;
@@ -16,6 +23,8 @@ export interface ProjectInfo {
   taskTotal: number;
   /** 已完成任务数 */
   taskDone: number;
+  /** 从项目笔记内嵌 Mermaid gantt 解析出的任务时间轴 */
+  ganttTasks: GanttTask[];
   mtime: number;
 }
 
@@ -69,6 +78,88 @@ function parseTasks(content: string): { total: number; done: number } {
   return { total, done };
 }
 
+/** 解析 "YYYY-MM-DD" / ISO 日期为本地时间戳 */
+export function parseLooseDate(s: string | null | undefined): number | null {
+  if (!s) return null;
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? t : null;
+}
+
+const DURATION_MS: Record<string, number> = {
+  d: 24 * 60 * 60 * 1000,
+  w: 7 * 24 * 60 * 60 * 1000,
+  h: 60 * 60 * 1000,
+  m: 60 * 1000,
+};
+
+/**
+ * 从项目笔记里解析 Mermaid gantt 块，提取任务起止时间。
+ * 支持 `任务 :id, YYYY-MM-DD, 7d` 与 `任务 :id, after other, 5d` 两种写法。
+ */
+export function parseGanttTasks(content: string): GanttTask[] {
+  const block = content.match(/```mermaid\s*\n([\s\S]*?)```/);
+  if (!block || !/^\s*gantt\b/m.test(block[1])) return [];
+  const lines = block[1].split("\n").map((l) => l.trim()).filter(Boolean);
+  const raw: Array<{ name: string; id?: string; start?: number; end?: number; section?: string }> = [];
+  const byId = new Map<string, (typeof raw)[number]>();
+  let section = "";
+
+  for (const line of lines) {
+    if (/^gantt\b/.test(line)) continue;
+    if (/^(title|dateFormat|axisFormat|excludes?|todayMarker|weekday|tickInterval)\b/i.test(line)) continue;
+    const sec = line.match(/^section\s+(.+)$/i);
+    if (sec) { section = sec[1].trim(); continue; }
+    const m = line.match(/^(.+?)\s*:\s*(.+)$/);
+    if (!m) continue;
+
+    const name = m[1].trim();
+    const parts = m[2].split(",").map((s) => s.trim());
+    let id: string | undefined;
+    let start: number | undefined;
+    let end: number | undefined;
+
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p) continue;
+      const date = parseLooseDate(p);
+      if (date !== null) {
+        if (start === undefined) start = date;
+        else if (end === undefined) end = date;
+        continue;
+      }
+      const after = p.match(/^after\s+([\w-]+)$/i);
+      if (after) {
+        const prev = byId.get(after[1]);
+        if (prev?.end !== undefined) start = prev.end;
+        continue;
+      }
+      const dur = p.match(/^(\d+(?:\.\d+)?)\s*(d|w|h|m)$/i);
+      if (dur) {
+        if (start !== undefined && end === undefined) {
+          end = start + Number(dur[1]) * DURATION_MS[dur[2].toLowerCase()];
+        }
+        continue;
+      }
+      if (i === 0 && !id) id = p; // 冒号后第一个非日期字段是任务 id
+    }
+
+    if (start === undefined) continue;
+    if (end === undefined) end = start + DURATION_MS.d;
+    const task = { name, id, start, end, section };
+    raw.push(task);
+    if (id) byId.set(id, task);
+  }
+
+  return raw.map((t) => ({
+    name: t.name,
+    section: t.section,
+    start: t.start!,
+    end: t.end!,
+  }));
+}
+
 async function readNote(app: App, path: string): Promise<string> {
   const file = app.vault.getFileByPath(normalizePath(path));
   if (!file) return "";
@@ -109,6 +200,7 @@ export async function loadProjects(app: App): Promise<ProjectInfo[]> {
       created: fm.created || "",
       taskTotal: tasks.total,
       taskDone: tasks.done,
+      ganttTasks: parseGanttTasks(content),
       mtime: file.stat.mtime,
     });
   }
@@ -189,4 +281,70 @@ export async function loadRecentNotes(app: App, limit = 10): Promise<NoteBrief[]
     .sort((a, b) => b.stat.mtime - a.stat.mtime)
     .slice(0, limit)
     .map((f) => ({ path: f.path, name: f.basename, mtime: f.stat.mtime }));
+}
+
+/** 画板节点（Canvas JSON 的 node） */
+export interface CanvasNodeInfo {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  text: string;
+}
+
+export interface CanvasPreview {
+  path: string;
+  name: string;
+  mtime: number;
+  nodes: CanvasNodeInfo[];
+  edges: Array<{ from: string; to: string }>;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+}
+
+/** 读取 vault 内全部 .canvas 并解析成缩略预览数据 */
+export async function loadCanvases(app: App): Promise<CanvasPreview[]> {
+  const files = app.vault.getFiles().filter((f) => f.extension === "canvas");
+  const out: CanvasPreview[] = [];
+  for (const file of files) {
+    try {
+      const raw = await app.vault.read(file);
+      const data = JSON.parse(raw);
+      const nodes: CanvasNodeInfo[] = (data.nodes ?? [])
+        .filter((n: any) => typeof n.x === "number" && typeof n.y === "number")
+        .map((n: any) => {
+          const label =
+            (n.text ? String(n.text).split("\n")[0] : "") ||
+            (n.file ? String(n.file).split("/").pop() ?? "" : "") ||
+            (n.url ? String(n.url) : "") ||
+            n.type;
+          return {
+            id: n.id,
+            type: n.type,
+            x: n.x,
+            y: n.y,
+            width: n.width ?? 200,
+            height: n.height ?? 80,
+            color: n.color,
+            text: String(label).slice(0, 60),
+          };
+        });
+      const edges = (data.edges ?? [])
+        .map((e: any) => ({ from: e.fromNode, to: e.toNode }))
+        .filter((e: any) => e.from && e.to);
+      if (!nodes.length) continue;
+      const bounds = {
+        minX: Math.min(...nodes.map((n) => n.x)),
+        minY: Math.min(...nodes.map((n) => n.y)),
+        maxX: Math.max(...nodes.map((n) => n.x + n.width)),
+        maxY: Math.max(...nodes.map((n) => n.y + n.height)),
+      };
+      out.push({ path: file.path, name: file.basename, mtime: file.stat.mtime, nodes, edges, bounds });
+    } catch {
+      // 损坏或非 JSON 的 canvas 跳过
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
 }

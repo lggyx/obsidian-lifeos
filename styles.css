@@ -592,3 +592,264 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* ===== 时间面板 ===== */
+.lifeos-timeline {
+  padding: 18px 22px;
+  overflow: auto;
+  height: 100%;
+}
+.lifeos-tl-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.lifeos-tl-tabs, .lifeos-tl-scales {
+  display: flex;
+  gap: 4px;
+}
+.lifeos-tl-tab, .lifeos-tl-scale, .lifeos-tl-navbtn {
+  padding: 4px 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  cursor: pointer;
+  font-size: 0.9em;
+}
+.lifeos-tl-tab.is-selected, .lifeos-tl-scale.is-selected {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+.lifeos-tl-nav {
+  display: flex;
+  gap: 4px;
+}
+.lifeos-tl-heading {
+  margin: 4px 0 12px;
+  font-size: 1.2em;
+}
+.lifeos-tl-body {
+  max-width: 1100px;
+}
+.lifeos-tl-grouphead {
+  margin: 16px 0 8px;
+  font-size: 1em;
+  color: var(--text-muted);
+}
+
+/* 日视图 */
+.lifeos-tl-daylist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 640px;
+}
+.lifeos-tl-event {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+}
+.lifeos-tl-event.lifeos-ev-meeting { border-left-color: var(--text-accent); }
+.lifeos-tl-event.lifeos-ev-normal { border-left-color: var(--text-success, #7fb069); }
+.lifeos-tl-evtime {
+  min-width: 86px;
+  color: var(--text-accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85em;
+}
+.lifeos-tl-evtitle { flex: 1; }
+.lifeos-tl-evdur { color: var(--text-faint); font-size: 0.8em; }
+
+/* 周视图 */
+.lifeos-tl-weekgrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  min-height: 300px;
+}
+.lifeos-tl-weekcol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  min-height: 220px;
+}
+.lifeos-tl-weekcol.is-today {
+  border-color: var(--interactive-accent);
+}
+.lifeos-tl-weekhead {
+  font-size: 0.8em;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--background-modifier-border);
+  margin-bottom: 2px;
+}
+.lifeos-tl-weekblock {
+  font-size: 0.78em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--background-primary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lifeos-tl-weekblock.lifeos-ev-meeting { background: color-mix(in srgb, var(--text-accent) 15%, transparent); }
+.lifeos-tl-weekblock.lifeos-ev-normal { background: color-mix(in srgb, var(--text-success, #7fb069) 12%, transparent); }
+.lifeos-tl-weekempty { color: var(--text-faint); text-align: center; padding: 10px 0; }
+
+/* 月视图 */
+.lifeos-tl-monthgrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.lifeos-tl-monthhead {
+  text-align: center;
+  font-size: 0.8em;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.lifeos-tl-monthcell {
+  min-height: 84px;
+  padding: 4px 5px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  font-size: 0.75em;
+  overflow: hidden;
+}
+.lifeos-tl-monthcell.is-empty { background: transparent; border-color: transparent; }
+.lifeos-tl-monthcell.is-today { border-color: var(--interactive-accent); }
+.lifeos-tl-monthday { font-size: 1.05em; color: var(--text-muted); }
+.lifeos-tl-monthevent {
+  margin-top: 2px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-success, #7fb069) 14%, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lifeos-tl-monthevent.lifeos-ev-meeting { background: color-mix(in srgb, var(--text-accent) 16%, transparent); }
+.lifeos-tl-monthmore { color: var(--text-faint); margin-top: 2px; }
+
+/* 年视图（热力图） */
+.lifeos-tl-yeargrid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+}
+.lifeos-tl-yearcol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lifeos-tl-yearmonth {
+  font-size: 0.75em;
+  color: var(--text-muted);
+  text-align: center;
+  margin-bottom: 2px;
+}
+.lifeos-tl-yearcell {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--background-modifier-border);
+}
+.lifeos-tl-yearcell.heat-1 { background: color-mix(in srgb, var(--text-success, #7fb069) 30%, var(--background-modifier-border)); }
+.lifeos-tl-yearcell.heat-2 { background: color-mix(in srgb, var(--text-success, #7fb069) 55%, var(--background-modifier-border)); }
+.lifeos-tl-yearcell.heat-3 { background: color-mix(in srgb, var(--text-success, #7fb069) 80%, var(--background-modifier-border)); }
+.lifeos-tl-yearcell.heat-4 { background: var(--text-success, #7fb069); }
+.lifeos-tl-yearlegend {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 8px;
+  color: var(--text-faint);
+  font-size: 0.8em;
+}
+.lifeos-tl-yearlegend .lifeos-tl-yearcell { width: 12px; }
+
+/* 汇总行 */
+.lifeos-tl-summary {
+  display: flex;
+  gap: 18px;
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+/* 项目/组织卡片 */
+.lifeos-tl-projgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+.lifeos-tl-projcard {
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--text-muted);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.lifeos-tl-projcard:hover { background: var(--background-modifier-hover); }
+.lifeos-tl-projcard.is-active { border-left-color: var(--text-success, #7fb069); }
+.lifeos-tl-projcard.is-paused { border-left-color: var(--text-warning, #e0a458); }
+.lifeos-tl-projcard.is-completed { border-left-color: var(--text-accent); }
+.lifeos-tl-projcard.is-archived { border-left-color: var(--text-faint); }
+.lifeos-tl-projname { font-weight: 600; margin-bottom: 4px; }
+.lifeos-tl-projmeta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78em;
+  color: var(--text-muted);
+}
+.lifeos-tl-due-soon { color: var(--text-warning, #e0a458); }
+.lifeos-tl-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--background-modifier-border);
+  margin-top: 6px;
+  overflow: hidden;
+}
+.lifeos-tl-progress-fill {
+  height: 100%;
+  background: var(--text-success, #7fb069);
+  border-radius: 2px;
+}
+.lifeos-tl-projtasks { font-size: 0.75em; color: var(--text-faint); display: block; margin-top: 3px; }
+
+/* 随想与报告 */
+.lifeos-tl-idea {
+  display: flex;
+  gap: 8px;
+  max-width: 560px;
+}
+.lifeos-tl-idea input {
+  flex: 1;
+}
+.lifeos-tl-reportrow {
+  display: flex;
+  gap: 8px;
+}
+.lifeos-entry-tl {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-primary)) !important;
+}

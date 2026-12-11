@@ -1,11 +1,13 @@
 import { Plugin, Notice, Modal, Setting } from "obsidian";
 import { LifeOSView, VIEW_TYPE_LIFEOS } from "./view";
+import { TimelineView, VIEW_TYPE_TIMELINE } from "./timeline";
 import { LifeOSSettingTab } from "./settings";
 import { GoogleAuth, GoogleCalendar, GoogleTasks } from "./google";
 import { GitHubSync, RemoteMovedError } from "./github";
 import { ChangeTracker } from "./tracker";
 import { SyncPlanner, ConflictItem, SyncDecision } from "./sync-engine";
 import { MergeConflictModal } from "./merge-modal";
+import { generateReport, reportExists, ReportKind } from "./report";
 
 interface LifeOSSettings {
   // Google
@@ -80,10 +82,12 @@ export default class LifeOSPlugin extends Plugin {
     this.planner = new SyncPlanner(this.gh, this.tracker);
 
     this.registerView(VIEW_TYPE_LIFEOS, (leaf) => new LifeOSView(leaf, this));
+    this.registerView(VIEW_TYPE_TIMELINE, (leaf) => new TimelineView(leaf, this));
     this.addSettingTab(new LifeOSSettingTab(this.app, this));
 
     this.addRibbonIcon("layout-dashboard", "打开 LifeOS", () => this.activateView());
     this.addCommand({ id: "open-dashboard", name: "打开 LifeOS", callback: () => this.activateView() });
+    this.addCommand({ id: "open-timeline", name: "打开时间面板（日/周/月/年视图）", callback: () => this.activateTimeline() });
     this.addCommand({
       id: "capture-idea",
       name: "快速记录想法",
@@ -96,11 +100,27 @@ export default class LifeOSPlugin extends Plugin {
       name: "同步：立即推送到 GitHub",
       callback: () => this.doSync(),
     });
+    this.addCommand({
+      id: "gen-report-week",
+      name: "生成周复盘",
+      callback: () => this.runReport("week"),
+    });
+    this.addCommand({
+      id: "gen-report-month",
+      name: "生成月复盘",
+      callback: () => this.runReport("month"),
+    });
+    this.addCommand({
+      id: "gen-report-year",
+      name: "生成年复盘",
+      callback: () => this.runReport("year"),
+    });
 
     this.app.workspace.onLayoutReady(() => {
       this.activateView();
       this.restartRefreshTimer();
       this.restartSyncTimer();
+      this.startReportScheduler();
     });
   }
 
@@ -108,6 +128,59 @@ export default class LifeOSPlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_LIFEOS);
     if (this.refreshTimer) window.clearInterval(this.refreshTimer);
     if (this.syncTimer) window.clearInterval(this.syncTimer);
+    if (this.reportTimer) window.clearTimeout(this.reportTimer);
+    if (this.reportTick) window.clearInterval(this.reportTick);
+  }
+
+  /** 生成报告（命令与定时共用；已存在则提示） */
+  async runReport(kind: ReportKind, silentIfMissing = false): Promise<void> {
+    try {
+      if (await reportExists(this.app, kind)) {
+        if (!silentIfMissing) new Notice("本期报告已存在，如需重做请先删除对应文件");
+        return;
+      }
+      const path = await generateReport(this, kind);
+      new Notice(`已生成：${path}`);
+    } catch (e: any) {
+      if (!silentIfMissing) new Notice(`生成失败：${e.message}`);
+      console.error("[lifeos] 报告生成失败", e);
+    }
+  }
+
+  /**
+   * 定时报告：每小时检查一次，周日 21:00 生成周报、每月最后一天 21:00 生成月报、
+   * 12 月 31 日 21:00 生成年报。已生成会自动跳过（幂等）。
+   */
+  private reportTimer: number | null = null;
+  private reportTick: number | null = null;
+
+  startReportScheduler() {
+    if (this.reportTick) window.clearInterval(this.reportTick);
+    const check = () => {
+      const now = new Date();
+      if (now.getHours() !== 21) return;
+      const isSunday = now.getDay() === 0;
+      const isMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() === now.getDate();
+      const isYearEnd = isMonthEnd && now.getMonth() === 11;
+      if (isYearEnd) this.runReport("year", true);
+      else if (isMonthEnd) this.runReport("month", true);
+      else if (isSunday) this.runReport("week", true);
+    };
+    this.reportTick = window.setInterval(check, 60 * 60 * 1000);
+    check(); // 启动时立即检查一次
+  }
+
+  /** 打开时间面板（标签页） */
+  async activateTimeline() {
+    const { workspace } = this.app;
+    const existing = workspace.getLeavesOfType(VIEW_TYPE_TIMELINE);
+    if (existing.length) {
+      workspace.revealLeaf(existing[0]);
+      return;
+    }
+    const leaf = workspace.getLeaf(true);
+    leaf.setViewState({ type: VIEW_TYPE_TIMELINE, active: true });
+    workspace.revealLeaf(leaf);
   }
 
   async activateView() {

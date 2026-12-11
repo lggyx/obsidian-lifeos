@@ -103,6 +103,8 @@ export interface CalendarEvent {
   allDay: boolean;
   location?: string;
   htmlLink?: string;
+  /** 所属日历 ID（多日历聚合时区分用） */
+  calendarId?: string;
 }
 
 export interface TaskItem {
@@ -268,11 +270,15 @@ export class GoogleCalendar {
   }
 
   async todayEvents(calendarIds: string[]): Promise<CalendarEvent[]> {
+    const now = new Date();
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const end = new Date(now); end.setHours(23, 59, 59, 999);
+    return this.rangeEvents(calendarIds, start, end);
+  }
+
+  /** 拉取任意时间段的日程（时间视图用） */
+  async rangeEvents(calendarIds: string[], start: Date, end: Date, maxResults = 250): Promise<CalendarEvent[]> {
     if (!calendarIds.length) calendarIds = ["primary"];
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const end = new Date();
-    end.setHours(23, 59, 59, 999);
 
     const all: CalendarEvent[] = [];
     for (const id of calendarIds) {
@@ -281,7 +287,7 @@ export class GoogleCalendar {
         timeMax: end.toISOString(),
         singleEvents: "true",
         orderBy: "startTime",
-        maxResults: "50",
+        maxResults: String(maxResults),
       });
       const data = await this.api(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${params}`,
@@ -295,6 +301,7 @@ export class GoogleCalendar {
           allDay: !ev.start.dateTime,
           location: ev.location,
           htmlLink: ev.htmlLink,
+          calendarId: id,
         });
       }
     }

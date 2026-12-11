@@ -88,6 +88,11 @@ export class LifeOSView extends ItemView {
         await this.app.workspace.openLinkText(e.path, "", false);
       });
     }
+    // 时间面板入口
+    const tlBtn = grid.createDiv({ cls: "lifeos-entry lifeos-entry-tl" });
+    tlBtn.createEl("span", { cls: "lifeos-entry-icon", text: "🗓️" });
+    tlBtn.createEl("span", { cls: "lifeos-entry-label", text: "时间面板" });
+    tlBtn.addEventListener("click", () => this.plugin.activateTimeline());
 
     // ===== 收集箱 =====
     const inbox = root.createDiv({ cls: "lifeos-section" });

@@ -305,3 +305,184 @@
 .lifeos-danger button {
   color: var(--text-error);
 }
+
+/* ===== 设置页 ===== */
+.lifeos-settings {
+  padding: 0 4px;
+}
+.lifeos-settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.lifeos-settings-title {
+  margin: 0 0 4px;
+  font-size: 1.5em;
+}
+.lifeos-settings-subtitle {
+  color: var(--text-muted);
+  font-size: 0.85em;
+  margin: 0;
+}
+.lifeos-settings-header-links {
+  display: flex;
+  gap: 12px;
+  padding-top: 4px;
+}
+.lifeos-doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.85em;
+  color: var(--text-accent);
+  text-decoration: none;
+}
+.lifeos-doc-link .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.lifeos-settings-section {
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+.lifeos-section-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.lifeos-section-title {
+  margin: 0;
+  font-size: 1.1em;
+}
+.lifeos-section-subtitle {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.lifeos-section-danger {
+  border-color: var(--text-error);
+  opacity: 0.9;
+}
+.lifeos-danger-desc {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+
+.lifeos-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.lifeos-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.lifeos-status-dot.is-ok { background: var(--text-success, #7fb069); }
+.lifeos-status-dot.is-off { background: var(--text-faint); }
+.lifeos-status-dot.is-err { background: var(--text-error, #d64545); }
+.lifeos-status-text {
+  font-size: 0.85em;
+}
+.lifeos-status-text.is-muted {
+  color: var(--text-muted);
+}
+
+.lifeos-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.lifeos-inline-link {
+  font-size: 0.8em;
+  color: var(--text-accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+.lifeos-inline-link:hover {
+  text-decoration: underline;
+}
+
+.lifeos-subsection {
+  margin-top: 10px;
+}
+.lifeos-subsection-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9em;
+  padding: 4px 0;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.lifeos-subsection-details summary::-webkit-details-marker { display: none; }
+.lifeos-subsection-details summary::before {
+  content: "▸";
+  font-size: 0.8em;
+  transition: transform 0.15s;
+}
+.lifeos-subsection-details[open] summary::before {
+  content: "▾";
+}
+.lifeos-subsection-desc {
+  font-weight: 400;
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.lifeos-subsection-body {
+  padding: 4px 0 0 16px;
+}
+.lifeos-subsection-body .setting-item {
+  padding: 8px 0;
+}
+.lifeos-subsection-body .setting-item-name {
+  font-size: 0.9em;
+}
+.lifeos-subsection-body .setting-item-description {
+  font-size: 0.8em;
+}
+.lifeos-subsection-body input[type="text"] {
+  font-size: 0.85em;
+}
+
+.lifeos-settings-result {
+  margin-top: 8px;
+  padding: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  font-size: 0.8em;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.lifeos-settings-footer {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lifeos-settings-footer-dot {
+  color: var(--text-faint);
+  font-size: 0.8em;
+}

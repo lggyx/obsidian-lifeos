@@ -4,6 +4,11 @@
 
 > 当前版本为 0.1.0，功能与同步逻辑仍在完善中，暂不适合直接作为通用插件分发。
 
+## 配置教程
+
+- [Google 配置教程](docs/google-setup.md)：Google Cloud 项目、OAuth 客户端、授权流程
+- [GitHub 配置教程](docs/github-setup.md)：Token 创建、仓库配置、同步行为说明
+
 ## 功能
 
 - 侧栏 LifeOS 仪表盘：显示日期、今日日程、待办、快速入口和收集箱数量。

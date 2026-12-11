@@ -1,5 +1,8 @@
-import { App, PluginSettingTab, Setting, Notice } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice, setIcon } from "obsidian";
 import type LifeOSPlugin from "./main";
+
+const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
+const REPO_URL = "https://github.com/lggyx/obsidian-lifeos";
 
 export class LifeOSSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: LifeOSPlugin) {
@@ -9,18 +12,68 @@ export class LifeOSSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    containerEl.addClass("lifeos-settings");
 
-    containerEl.createEl("h2", { text: "LifeOS" });
+    this.renderHeader(containerEl);
+    this.renderGoogle(containerEl);
+    this.renderGithub(containerEl);
+    this.renderDanger(containerEl);
+    this.renderFooter(containerEl);
+  }
 
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text:
-        "在 Google Cloud Console 创建 OAuth 客户端（类型：桌面应用），启用 Google Calendar API 和 Google Tasks API。" +
-        "凭据只保存在本机 localStorage，不会写入 vault，也不会进入 git。",
+  private renderHeader(container: HTMLElement) {
+    const header = container.createDiv({ cls: "lifeos-settings-header" });
+    const left = header.createDiv();
+    left.createEl("h2", { text: "LifeOS", cls: "lifeos-settings-title" });
+    left.createEl("p", {
+      cls: "lifeos-settings-subtitle",
+      text: "个人操作系统 · 日程、待办与笔记同步",
     });
+    const links = header.createDiv({ cls: "lifeos-settings-header-links" });
+    const docLink = links.createEl("a", { href: `${DOCS_BASE}/google-setup.md`, cls: "lifeos-doc-link" });
+    docLink.createSpan({ text: "配置教程" });
+    setIcon(docLink.createSpan(), "external-link");
+  }
 
-    new Setting(containerEl)
-      .setName("Google Client ID")
+  private renderGoogle(container: HTMLElement) {
+    const section = this.section(container, "google", "Google 集成", "日历与待办");
+
+    // 授权状态徽章
+    const isAuthed = this.plugin.auth.isAuthorized();
+    const badge = section.createDiv({ cls: "lifeos-status-row" });
+    const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? "is-ok" : "is-off"}` });
+    badge.createSpan({ text: isAuthed ? "已授权" : "未授权", cls: "lifeos-status-text" });
+
+    // 操作按钮
+    const actions = section.createDiv({ cls: "lifeos-settings-actions" });
+    const authBtn = actions.createEl("button", {
+      text: isAuthed ? "重新授权" : "授权 Google 账号",
+      cls: "lifeos-btn mod-cta",
+    });
+    authBtn.addEventListener("click", async () => {
+      try {
+        await this.plugin.auth.authorize();
+        new Notice("Google 授权成功");
+        this.display();
+      } catch (e: any) {
+        new Notice(`授权失败：${e.message}`);
+      }
+    });
+    if (isAuthed) {
+      const clearBtn = actions.createEl("button", { text: "清除授权", cls: "lifeos-btn" });
+      clearBtn.addEventListener("click", () => {
+        this.plugin.auth.clear();
+        new Notice("已清除 Google 授权");
+        this.display();
+      });
+    }
+    const guideLink = actions.createEl("a", { text: "Google 配置教程 ↗", href: `${DOCS_BASE}/google-setup.md`, cls: "lifeos-inline-link" });
+
+    // 凭据
+    const credSection = this.subsection(section, "凭据", "在 Google Cloud Console 创建桌面应用类型的 OAuth 客户端后填入");
+    new Setting(credSection)
+      .setName("Client ID")
+      .setClass("lifeos-setting-nowrap")
       .addText((text) =>
         text
           .setPlaceholder("xxxx.apps.googleusercontent.com")
@@ -30,9 +83,9 @@ export class LifeOSSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
-
-    new Setting(containerEl)
-      .setName("Google Client Secret")
+    new Setting(credSection)
+      .setName("Client Secret")
+      .setClass("lifeos-setting-nowrap")
       .addText((text) =>
         text
           .setValue(this.plugin.settings.clientSecret)
@@ -42,58 +95,38 @@ export class LifeOSSettingTab extends PluginSettingTab {
           }),
       );
 
-    const status = this.plugin.auth.isAuthorized() ? "已授权" : "未授权";
-    new Setting(containerEl)
-      .setName("Google 授权状态")
-      .setDesc(status)
-      .addButton((btn) =>
-        btn.setButtonText("授权 / 重新授权").onClick(async () => {
-          try {
-            await this.plugin.auth.authorize();
-            this.display();
-          } catch (e: any) {
-            console.error(e);
-          }
-        }),
-      )
-      .addButton((btn) =>
-        btn.setButtonText("清除授权").onClick(async () => {
-          this.plugin.auth.clear();
-          this.display();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("日历 ID（每行一个）")
-      .setDesc("留空则使用 primary（主日历）。可在授权后点下方按钮列出所有日历。")
+    // 数据源
+    const dataSection = this.subsection(section, "数据源");
+    new Setting(dataSection)
+      .setName("日历 ID")
+      .setDesc("每行一个，留空使用主日历 primary")
       .addTextArea((text) =>
         text
           .setPlaceholder("primary")
           .setValue(this.plugin.settings.calendarIds.join("\n"))
           .onChange(async (v) => {
-            this.plugin.settings.calendarIds = v
-              .split("\n")
-              .map((s) => s.trim())
-              .filter(Boolean);
+            this.plugin.settings.calendarIds = v.split("\n").map((s) => s.trim()).filter(Boolean);
             await this.plugin.saveSettings();
           }),
       );
+    new Setting(dataSection)
+      .setName("")
+      .setDesc("")
+      .addButton((btn) =>
+        btn.setButtonText("列出我的日历").onClick(async () => {
+          try {
+            const cals = await this.plugin.calendar.listCalendars();
+            const text = cals.map((c) => `${c.summary} → ${c.id}`).join("\n");
+            this.showResult(dataSection, text || "（无日历）");
+          } catch (e: any) {
+            this.showResult(dataSection, `失败: ${e.message}`);
+          }
+        }),
+      );
 
-    new Setting(containerEl).setName("列出我的日历").addButton((btn) =>
-      btn.setButtonText("获取日历列表").onClick(async () => {
-        try {
-          const cals = await this.plugin.calendar.listCalendars();
-          const list = cals.map((c) => `${c.summary} → ${c.id}`).join("\n");
-          containerEl.createEl("pre", { text: list || "（无日历）" });
-        } catch (e: any) {
-          containerEl.createEl("pre", { text: `失败: ${e.message}` });
-        }
-      }),
-    );
-
-    new Setting(containerEl)
+    new Setting(dataSection)
       .setName("任务列表 ID")
-      .setDesc("留空则使用默认任务列表")
+      .setDesc("留空使用默认任务列表")
       .addText((text) =>
         text
           .setValue(this.plugin.settings.taskListId)
@@ -102,28 +135,56 @@ export class LifeOSSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
+    new Setting(dataSection)
+      .setName("")
+      .setDesc("")
+      .addButton((btn) =>
+        btn.setButtonText("列出我的任务列表").onClick(async () => {
+          try {
+            const lists = await this.plugin.tasks.listTaskLists();
+            const text = lists.map((l) => `${l.title} → ${l.id}`).join("\n");
+            this.showResult(dataSection, text || "（无任务列表）");
+          } catch (e: any) {
+            this.showResult(dataSection, `失败: ${e.message}`);
+          }
+        }),
+      );
+  }
 
-    new Setting(containerEl).setName("列出我的任务列表").addButton((btn) =>
-      btn.setButtonText("获取任务列表").onClick(async () => {
-        try {
-          const lists = await this.plugin.tasks.listTaskLists();
-          const out = lists.map((l) => `${l.title} → ${l.id}`).join("\n");
-          containerEl.createEl("pre", { text: out || "（无任务列表）" });
-        } catch (e: any) {
-          containerEl.createEl("pre", { text: `失败: ${e.message}` });
-        }
-      }),
-    );
+  private renderGithub(container: HTMLElement) {
+    const section = this.section(container, "github", "GitHub 同步", "笔记与配置的双向同步");
 
-    containerEl.createEl("h2", { text: "GitHub 同步" });
-
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: "使用 fine-grained Personal Access Token，需要目标仓库的 Contents 读写权限。token 只保存在本机，不会进入仓库。",
+    // 连接状态
+    const statusRow = section.createDiv({ cls: "lifeos-status-row" });
+    statusRow.createSpan({ text: "点击检查远端以验证连接", cls: "lifeos-status-text is-muted" });
+    const checkBtn = statusRow.createEl("button", { text: "检查远端", cls: "lifeos-btn" });
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      checkBtn.textContent = "检查中…";
+      try {
+        const r = await this.plugin.gh.check();
+        statusRow.empty();
+        const dot = statusRow.createSpan({ cls: `lifeos-status-dot ${r.reachable ? "is-ok" : "is-err"}` });
+        statusRow.createSpan({
+          text: r.reachable
+            ? `连接正常 · ${this.plugin.settings.ghRepo}@${this.plugin.settings.ghBranch}`
+            : `连接失败：${r.message}`,
+          cls: "lifeos-status-text",
+        });
+      } catch (e: any) {
+        statusRow.empty();
+        statusRow.createSpan({ cls: "lifeos-status-dot is-err" });
+        statusRow.createSpan({ text: e.message, cls: "lifeos-status-text" });
+      }
     });
 
-    new Setting(containerEl)
-      .setName("GitHub Token")
+    const guideLink = section.createEl("a", { text: "GitHub 配置教程 ↗", href: `${DOCS_BASE}/github-setup.md`, cls: "lifeos-inline-link" });
+
+    // 仓库配置
+    const repoSection = this.subsection(section, "仓库");
+    new Setting(repoSection)
+      .setName("Personal Access Token")
+      .setClass("lifeos-setting-nowrap")
       .addText((text) =>
         text
           .setPlaceholder("github_pat_...")
@@ -133,44 +194,48 @@ export class LifeOSSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
+    new Setting(repoSection)
+      .setName("所有者")
+      .setClass("lifeos-setting-nowrap")
+      .addText((text) =>
+        text.setValue(this.plugin.settings.ghOwner).onChange(async (v) => {
+          this.plugin.settings.ghOwner = v.trim();
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(repoSection)
+      .setName("仓库名")
+      .setClass("lifeos-setting-nowrap")
+      .addText((text) =>
+        text.setValue(this.plugin.settings.ghRepo).onChange(async (v) => {
+          this.plugin.settings.ghRepo = v.trim();
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(repoSection)
+      .setName("分支")
+      .setClass("lifeos-setting-nowrap")
+      .addText((text) =>
+        text.setValue(this.plugin.settings.ghBranch).onChange(async (v) => {
+          this.plugin.settings.ghBranch = v.trim() || "main";
+          await this.plugin.saveSettings();
+        }),
+      );
 
-    new Setting(containerEl).setName("仓库所有者").addText((text) =>
-      text.setValue(this.plugin.settings.ghOwner).onChange(async (v) => {
-        this.plugin.settings.ghOwner = v.trim();
-        await this.plugin.saveSettings();
-      }),
-    );
-
-    new Setting(containerEl).setName("仓库名").addText((text) =>
-      text.setValue(this.plugin.settings.ghRepo).onChange(async (v) => {
-        this.plugin.settings.ghRepo = v.trim();
-        await this.plugin.saveSettings();
-      }),
-    );
-
-    new Setting(containerEl).setName("分支").addText((text) =>
-      text.setValue(this.plugin.settings.ghBranch).onChange(async (v) => {
-        this.plugin.settings.ghBranch = v.trim() || "main";
-        await this.plugin.saveSettings();
-      }),
-    );
-
-    new Setting(containerEl).setName("测试连接").addButton((btn) =>
-      btn.setButtonText("检查远端").onClick(async () => {
-        try {
-          const r = await this.plugin.gh.check();
-          containerEl.createEl("pre", {
-            text: r.reachable ? `✓ 连接成功，远端 HEAD: ${r.branchSha}` : `✗ ${r.message}`,
-          });
-        } catch (e: any) {
-          containerEl.createEl("pre", { text: `✗ ${e.message}` });
-        }
-      }),
-    );
-
-    new Setting(containerEl)
+    // 同步策略
+    const syncSection = this.subsection(section, "同步策略");
+    new Setting(syncSection)
+      .setName("设备名")
+      .setDesc("写入 commit message，区分多台设备")
+      .addText((text) =>
+        text.setValue(this.plugin.settings.deviceName).onChange(async (v) => {
+          this.plugin.settings.deviceName = v.trim() || "Linux";
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(syncSection)
       .setName("自动同步")
-      .setDesc("开启后定时把本地改动推送到 GitHub（含远端写操作，谨慎开启）")
+      .setDesc("定时推送本地改动（含远端写操作，谨慎开启）")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.autoSync).onChange(async (v) => {
           this.plugin.settings.autoSync = v;
@@ -178,9 +243,9 @@ export class LifeOSSettingTab extends PluginSettingTab {
           this.plugin.restartSyncTimer();
         }),
       );
-
-    new Setting(containerEl)
-      .setName("自动同步间隔（分钟）")
+    new Setting(syncSection)
+      .setName("同步间隔")
+      .setDesc(`${this.plugin.settings.syncIntervalMinutes} 分钟`)
       .addSlider((s) =>
         s
           .setLimits(5, 120, 5)
@@ -190,21 +255,17 @@ export class LifeOSSettingTab extends PluginSettingTab {
             this.plugin.settings.syncIntervalMinutes = v;
             await this.plugin.saveSettings();
             this.plugin.restartSyncTimer();
+            // 更新描述文字
+            const desc = syncSection.querySelector(".setting-item:last-child .setting-item-description");
+            if (desc) desc.textContent = `${v} 分钟`;
           }),
       );
 
-    new Setting(containerEl)
-      .setName("设备名（写入 commit message）")
-      .addText((text) =>
-        text.setValue(this.plugin.settings.deviceName).onChange(async (v) => {
-          this.plugin.settings.deviceName = v.trim() || "Linux";
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
+    // 高级
+    const advSection = this.subsection(section, "高级", "一般无需修改");
+    new Setting(advSection)
       .setName("同步基准 commit")
-      .setDesc("上次成功同步的远端 commit，用于三方合并；一般无需手动修改。清空后下次同步将重建基准。")
+      .setDesc("上次成功同步的远端 commit，用于三方合并。清空后下次同步重建基准。")
       .addText((text) =>
         text
           .setPlaceholder("（空 = 从未同步）")
@@ -214,9 +275,9 @@ export class LifeOSSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
-
-    new Setting(containerEl)
-      .setName("刷新间隔（分钟）")
+    new Setting(advSection)
+      .setName("界面刷新间隔")
+      .setDesc(`${this.plugin.settings.refreshIntervalMinutes} 分钟`)
       .addSlider((s) =>
         s
           .setLimits(1, 60, 1)
@@ -226,19 +287,23 @@ export class LifeOSSettingTab extends PluginSettingTab {
             this.plugin.settings.refreshIntervalMinutes = v;
             await this.plugin.saveSettings();
             this.plugin.restartRefreshTimer();
+            const desc = advSection.querySelector(".setting-item:last-child .setting-item-description");
+            if (desc) desc.textContent = `${v} 分钟`;
           }),
       );
+  }
 
-    containerEl.createEl("h3", { text: "危险操作" });
+  private renderDanger(container: HTMLElement) {
+    const section = this.section(container, "danger", "危险操作", "不可逆的远端写操作");
+    section.addClass("lifeos-section-danger");
 
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: "强制覆盖会用本地全部文件替换远端分支内容。覆盖前会自动创建备份分支（lifeos-backup/<设备>/<时间>）保存远端原内容。自动同步永远不会触发此操作。",
+    container.createEl("p", {
+      cls: "lifeos-danger-desc",
+      text: "强制覆盖会用本地全部文件替换远端分支内容。覆盖前会把远端原内容备份到固定分支 lifeos-backup/<设备>（已有备份则覆盖备份）。自动同步永远不会触发此操作。",
     });
 
-    new Setting(containerEl)
+    new Setting(section)
       .setName("强制以本地覆盖远端")
-      .setClass("lifeos-danger")
       .addButton((btn) =>
         btn
           .setButtonText("强制覆盖…")
@@ -251,5 +316,47 @@ export class LifeOSSettingTab extends PluginSettingTab {
             }
           }),
       );
+  }
+
+  private renderFooter(container: HTMLElement) {
+    const footer = container.createDiv({ cls: "lifeos-settings-footer" });
+    footer.createEl("a", {
+      text: "obsidian-lifeos",
+      href: REPO_URL,
+      cls: "lifeos-inline-link",
+    });
+    footer.createSpan({ text: " · ", cls: "lifeos-settings-footer-dot" });
+    footer.createEl("a", { text: "问题反馈", href: `${REPO_URL}/issues`, cls: "lifeos-inline-link" });
+  }
+
+  /** 创建一个带标题和描述的分区 */
+  private section(container: HTMLElement, id: string, title: string, subtitle: string): HTMLElement {
+    const section = container.createDiv({ cls: `lifeos-settings-section lifeos-section-${id}` });
+    const header = section.createDiv({ cls: "lifeos-section-header" });
+    header.createEl("h3", { text: title, cls: "lifeos-section-title" });
+    if (subtitle) {
+      header.createEl("span", { text: subtitle, cls: "lifeos-section-subtitle" });
+    }
+    return section;
+  }
+
+  /** 创建子分区（可折叠） */
+  private subsection(parent: HTMLElement, title: string, desc?: string): HTMLElement {
+    const sub = parent.createDiv({ cls: "lifeos-subsection" });
+    const header = sub.createEl("details", { cls: "lifeos-subsection-details" });
+    header.setAttribute("open", "");
+    const summary = header.createEl("summary", { cls: "lifeos-subsection-summary" });
+    summary.createSpan({ text: title });
+    if (desc) summary.createSpan({ text: desc, cls: "lifeos-subsection-desc" });
+    const body = header.createDiv({ cls: "lifeos-subsection-body" });
+    return body;
+  }
+
+  /** 在某个容器里显示结果文本（如日历列表） */
+  private showResult(container: HTMLElement, text: string) {
+    // 移除旧结果
+    const old = container.querySelector(".lifeos-settings-result");
+    if (old) old.remove();
+    container.createEl("pre", { text, cls: "lifeos-settings-result" });
   }
 }

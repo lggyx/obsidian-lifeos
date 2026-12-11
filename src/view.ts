@@ -1,6 +1,7 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
+import { computeFileChanges, ChangesModal } from "./changes";
 
 export const VIEW_TYPE_LIFEOS = "lifeos-view";
 
@@ -160,6 +161,28 @@ export class LifeOSView extends ItemView {
           (this.plugin as any).openMergeModal?.();
         });
       }
+
+      // 变更详情：对比本地与远端，逐文件显示差异
+      const detailBtn = actions.createEl("button", { text: "查看变更详情", cls: "lifeos-btn" });
+      detailBtn.disabled = this.plugin.syncing;
+      detailBtn.addEventListener("click", async () => {
+        detailBtn.disabled = true;
+        detailBtn.textContent = "对比中…";
+        try {
+          const fileChanges = await computeFileChanges(
+            this.plugin.gh,
+            this.plugin.tracker,
+            this.plugin.settings.lastSyncedCommit || null,
+          );
+          detailBtn.disabled = false;
+          detailBtn.textContent = "查看变更详情";
+          new ChangesModal(this.app, fileChanges).open();
+        } catch (e: any) {
+          detailBtn.disabled = false;
+          detailBtn.textContent = "查看变更详情";
+          new (require("obsidian").Notice)(`获取变更失败：${e.message}`);
+        }
+      });
     } catch (e: any) {
       container.setText(`同步状态失败：${e.message}`);
     }

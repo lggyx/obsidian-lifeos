@@ -486,3 +486,109 @@
   color: var(--text-faint);
   font-size: 0.8em;
 }
+
+/* ===== 变更详情弹窗 ===== */
+.lifeos-changes-modal .modal {
+  width: min(860px, 92vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+.lifeos-changes-modal .modal-content {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.lifeos-changes-summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.lifeos-changes-kind {
+  font-size: 0.75em;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--background-modifier-hover);
+  white-space: nowrap;
+}
+.lifeos-changes-kind.is-added { color: var(--text-success, #7fb069); }
+.lifeos-changes-kind.is-modified { color: var(--text-warning, #e0a458); }
+.lifeos-changes-kind.is-deleted { color: var(--text-error, #d64545); }
+.lifeos-changes-kind.is-pulled { color: var(--text-accent); }
+
+.lifeos-changes-list {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 6px;
+}
+.lifeos-changes-item {
+  border-bottom: 1px dashed var(--background-modifier-border);
+  padding: 4px 0;
+}
+.lifeos-changes-item:last-child { border-bottom: none; }
+.lifeos-changes-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lifeos-changes-path {
+  flex: 1;
+  font-size: 0.85em;
+  font-family: var(--font-monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lifeos-changes-path:hover {
+  color: var(--interactive-accent);
+}
+.lifeos-changes-stats {
+  font-size: 0.75em;
+  font-family: var(--font-monospace);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lifeos-diff {
+  margin: 6px 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  font-family: var(--font-monospace);
+  font-size: 0.75em;
+  overflow: auto;
+  max-height: 300px;
+}
+.lifeos-diff-line {
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  line-height: 1.5;
+}
+.lifeos-diff-line.lifeos-diff-added {
+  background: color-mix(in srgb, var(--text-success, #7fb069) 12%, transparent);
+  color: var(--text-success, #7fb069);
+}
+.lifeos-diff-line.lifeos-diff-removed {
+  background: color-mix(in srgb, var(--text-error, #d64545) 12%, transparent);
+  color: var(--text-error, #d64545);
+}
+.lifeos-diff-line.lifeos-diff-same {
+  color: var(--text-muted);
+}
+.lifeos-diff-content {
+  padding: 8px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.lifeos-diff-binary {
+  padding: 8px;
+  color: var(--text-muted);
+  font-style: italic;
+}

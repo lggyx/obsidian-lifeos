@@ -1219,3 +1219,8 @@
   content: "已保存";
   color: var(--text-success, #7fb069);
 }
+
+/* 概览中的宽分区（速记） */
+.lifeos-ov-wide {
+  grid-column: 1 / -1;
+}

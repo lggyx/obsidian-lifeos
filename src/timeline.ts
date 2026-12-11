@@ -6,16 +6,15 @@ import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
 import { eventOverlapsDay, eventOverlapsRange } from "./google";
 import {
-  loadProjects, loadOrgs, loadMeetingNotes, loadReports, loadRecentNotes, loadCanvases,
+  loadProjects, loadOrgs, loadMeetingNotes, loadCanvases,
   ProjectInfo, CanvasPreview, parseLooseDate,
 } from "./vault-data";
-import { generateReport, ReportKind, reportExists } from "./report";
 import { computeFileChanges, ChangesModal } from "./changes";
 
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings" | "reports";
+type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -78,7 +77,6 @@ export class TimelineView extends ItemView {
       case "projects": await this.renderProjectsTab(root); break;
       case "canvas": await this.renderCanvasTab(root); break;
       case "meetings": await this.renderMeetingsTab(root); break;
-      case "reports": await this.renderReportsTab(root); break;
     }
     this.forceNext = false;
   }
@@ -90,7 +88,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["reports", "复盘与知识库"],
+      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -222,6 +220,11 @@ export class TimelineView extends ItemView {
         await this.app.workspace.openLinkText(e.path, "", false);
       });
     }
+
+    // 速记（原复盘页签迁入：单行快速记录 + 多行速记本）
+    const scratch = this.ovSection(grid, "✏️ 速记");
+    scratch.addClass("lifeos-ov-wide");
+    void this.renderScratchpad(scratch);
 
     // 同步
     const sync = this.ovSection(grid, "🔄 同步");
@@ -1046,14 +1049,10 @@ export class TimelineView extends ItemView {
     }
   }
 
-  // ============ 复盘与知识库标签 ============
-  private async renderReportsTab(root: HTMLElement) {
-    const wrap = root.createDiv({ cls: "lifeos-tl-body" });
-    wrap.createEl("h3", { text: "复盘与知识库", cls: "lifeos-tl-heading" });
-
-    // 随想速记：输入框 + 追加按钮
-    wrap.createEl("h4", { text: "随想速记", cls: "lifeos-tl-grouphead" });
-    const ideaWrap = wrap.createDiv({ cls: "lifeos-tl-idea" });
+  // ============ 速记（原复盘页签迁入概览） ============
+  private async renderScratchpad(sec: HTMLElement) {
+    // 单行快速记录：追加到 03-记录/想法.md
+    const ideaWrap = sec.createDiv({ cls: "lifeos-tl-idea" });
     const input = ideaWrap.createEl("input", { type: "text", placeholder: "想到什么，记一笔（回车提交）…" });
     const submit = async () => {
       const text = input.value.trim();
@@ -1069,12 +1068,11 @@ export class TimelineView extends ItemView {
         new Notice("未找到 03-记录/想法.md");
       }
     };
-    input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") submit(); });
-    ideaWrap.createEl("button", { text: "记录", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => submit());
+    input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void submit(); });
+    ideaWrap.createEl("button", { text: "记录", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => void submit());
 
     // 多行速记本：自动保存到 03-记录/速记/YYYY-MM-DD.md
-    wrap.createEl("h4", { text: "速记本", cls: "lifeos-tl-grouphead" });
-    const padWrap = wrap.createDiv({ cls: "lifeos-pad" });
+    const padWrap = sec.createDiv({ cls: "lifeos-pad" });
     const pad = padWrap.createEl("textarea", {
       cls: "lifeos-pad-input",
       attr: { placeholder: "零散想法、会议要点、灵感……自动保存到 03-记录/速记/" },
@@ -1117,55 +1115,6 @@ export class TimelineView extends ItemView {
     const padFoot = padWrap.createDiv({ cls: "lifeos-pad-foot" });
     padFoot.createSpan({ text: padPath });
     padFoot.createEl("button", { text: "立即保存", cls: "lifeos-btn" }).addEventListener("click", () => void savePad());
-
-    // 自动报告
-    wrap.createEl("h4", { text: "自动复盘报告", cls: "lifeos-tl-grouphead" });
-    const reportRow = wrap.createDiv({ cls: "lifeos-tl-reportrow" });
-    for (const kind of ["week", "month", "year"] as ReportKind[]) {
-      const btn = reportRow.createEl("button", { text: `生成${kind === "week" ? "周报" : kind === "month" ? "月报" : "年报"}`, cls: "lifeos-btn" });
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        try {
-          if (await reportExists(this.app, kind)) {
-            new Notice("本期报告已存在，如需重做请先删除对应文件");
-            return;
-          }
-          const path = await generateReport(this.plugin, kind);
-          new Notice(`已生成：${path}`);
-          void this.render();
-        } catch (e: any) {
-          new Notice(`生成失败：${e.message}`);
-        } finally {
-          btn.disabled = false;
-        }
-      });
-    }
-
-    // 已有报告列表
-    const reports = await loadReports(this.app);
-    if (reports.length) {
-      wrap.createEl("h4", { text: `历史报告（${reports.length}）`, cls: "lifeos-tl-grouphead" });
-      const list = wrap.createDiv({ cls: "lifeos-tl-daylist" });
-      for (const r of reports.slice(0, 12)) {
-        const row = list.createDiv({ cls: "lifeos-tl-event" });
-        row.createSpan({ cls: "lifeos-tl-evtime", text: new Date(r.mtime).toISOString().slice(0, 10) });
-        row.createSpan({ cls: "lifeos-tl-evtitle", text: r.name });
-        row.addEventListener("click", () => this.app.workspace.openLinkText(r.path, "", false));
-      }
-    }
-
-    // 知识库：最近修改
-    wrap.createEl("h4", { text: "最近工作", cls: "lifeos-tl-grouphead" });
-    const recent = await loadRecentNotes(this.app, 10);
-    const rgrid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
-    for (const n of recent) {
-      const card = rgrid.createDiv({ cls: "lifeos-tl-projcard" });
-      card.createDiv({ cls: "lifeos-tl-projname", text: n.name });
-      const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
-      meta.createSpan({ text: n.path.split("/")[0] });
-      const days = Math.floor((Date.now() - n.mtime) / 86400000);
-      meta.createSpan({ text: days === 0 ? "今天" : `${days} 天前` });
-      card.addEventListener("click", () => this.app.workspace.openLinkText(n.path, "", false));
-    }
   }
+
 }

@@ -105,28 +105,15 @@ export default class LifeOSPlugin extends Plugin {
       name: "同步：立即推送到 GitHub",
       callback: () => this.doSync(),
     });
-    this.addCommand({
-      id: "gen-report-week",
-      name: "生成周复盘",
-      callback: () => this.runReport("week"),
-    });
-    this.addCommand({
-      id: "gen-report-month",
-      name: "生成月复盘",
-      callback: () => this.runReport("month"),
-    });
-    this.addCommand({
-      id: "gen-report-year",
-      name: "生成年复盘",
-      callback: () => this.runReport("year"),
-    });
+    // 复盘模块暂时下线（页签已移除）；恢复时重新启用以下命令与定时任务
+    // gen-report-week / gen-report-month / gen-report-year
 
     this.app.workspace.onLayoutReady(() => {
       this.migrateLegacyView();
       this.activateTimelineOnce();
       this.restartRefreshTimer();
       this.restartSyncTimer();
-      this.startReportScheduler();
+      // this.startReportScheduler(); —— 复盘模块暂停，恢复页签后再启用
     });
   }
 

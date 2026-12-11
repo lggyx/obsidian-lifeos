@@ -127,6 +127,11 @@ export default class LifeOSPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "open-scratchpad",
+      name: "打开今日速记",
+      callback: () => this.openScratchpadNote(),
+    });
+    this.addCommand({
       id: "sync-now",
       name: "同步：双向合并（默认）",
       callback: () => this.doSync(),
@@ -218,6 +223,23 @@ export default class LifeOSPlugin extends Plugin {
   }
 
   /** 打开时间面板（标签页） */
+  /** 打开（不存在则创建）今日速记笔记 */
+  async openScratchpadNote(): Promise<void> {
+    const today = new Date();
+    const path = `03-记录/速记/${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}.md`;
+    try {
+      if (!(await this.app.vault.adapter.exists(path))) {
+        if (!this.app.vault.getAbstractFileByPath("03-记录/速记")) {
+          try { await this.app.vault.createFolder("03-记录/速记"); } catch { /* 已存在 */ }
+        }
+        await this.app.vault.create(path, `# ${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")} 速记\n\n`);
+      }
+      await this.app.workspace.openLinkText(path, "", false);
+    } catch (e: any) {
+      new Notice(`打开速记失败：${e.message}`);
+    }
+  }
+
   async activateTimeline() {
     const { workspace } = this.app;
     const existing = workspace.getLeavesOfType(VIEW_TYPE_TIMELINE);

@@ -204,27 +204,8 @@ export class TimelineView extends ItemView {
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
 
-    // 底部：快速入口 + 速记
-    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom" });
-    const links = this.ovSection(bottom, "快速入口", "lifeos-card-links");
-    const entryGrid = links.createDiv({ cls: "lifeos-grid" });
-    const entries = [
-      { label: "想法速记", icon: "💡", path: "03-记录/想法.md" },
-      { label: "项目索引", icon: "📋", path: "01-项目/_索引.md" },
-      { label: "组织索引", icon: "🏢", path: "02-组织/_索引.md" },
-      { label: "个人档案", icon: "👤", path: "04-档案/身份.md" },
-      { label: "项目库", icon: "📊", path: "01-项目/项目.base" },
-      { label: "时间线", icon: "📅", path: "08-画板/项目时间线.canvas" },
-    ];
-    for (const e of entries) {
-      const btn = entryGrid.createDiv({ cls: "lifeos-entry" });
-      btn.createEl("span", { cls: "lifeos-entry-icon", text: e.icon });
-      btn.createEl("span", { cls: "lifeos-entry-label", text: e.label });
-      btn.addEventListener("click", async () => {
-        await this.app.workspace.openLinkText(e.path, "", false);
-      });
-    }
-
+    // 底部：速记（一行快记 + 打开今日速记）
+    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom lifeos-ov-bottom-single" });
     const scratch = this.ovSection(bottom, "速记", "lifeos-card-scratch");
     void this.renderScratchpad(scratch);
   }
@@ -1311,9 +1292,9 @@ export class TimelineView extends ItemView {
     }
   }
 
-  // ============ 速记（原复盘页签迁入概览） ============
+  // ============ 速记（概览内的一行快记） ============
   private async renderScratchpad(sec: HTMLElement) {
-    // 单行快速记录：追加到 03-记录/想法.md
+    // 一行快速记录：追加到 03-记录/想法.md
     const ideaWrap = sec.createDiv({ cls: "lifeos-tl-idea" });
     const input = ideaWrap.createEl("input", { type: "text", placeholder: "想到什么，记一笔（回车提交）…" });
     const submit = async () => {
@@ -1333,50 +1314,14 @@ export class TimelineView extends ItemView {
     input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void submit(); });
     ideaWrap.createEl("button", { text: "记录", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => void submit());
 
-    // 多行速记本：自动保存到 03-记录/速记/YYYY-MM-DD.md
-    const padWrap = sec.createDiv({ cls: "lifeos-pad" });
-    const pad = padWrap.createEl("textarea", {
-      cls: "lifeos-pad-input",
-      attr: { placeholder: "零散想法、会议要点、灵感……自动保存到 03-记录/速记/" },
-    });
+    // 打开今日速记笔记（多行内容在笔记里写，不再占用概览空间）
+    const foot = sec.createDiv({ cls: "lifeos-pad-foot" });
     const today = new Date();
     const padPath = `03-记录/速记/${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}.md`;
-    try {
-      if (await this.app.vault.adapter.exists(padPath)) {
-        pad.value = await this.app.vault.adapter.read(padPath);
-      }
-    } catch { /* 无历史速记 */ }
-
-    let padTimer: number | null = null;
-    let padSaved = "";
-    const savePad = async () => {
-      const text = pad.value;
-      if (text === padSaved) return;
-      try {
-        const folder = "03-记录/速记";
-        if (!this.app.vault.getAbstractFileByPath(folder)) {
-          try { await this.app.vault.createFolder(folder); } catch { /* 已存在 */ }
-        }
-        if (await this.app.vault.adapter.exists(padPath)) {
-          await this.app.vault.adapter.write(padPath, text);
-        } else {
-          await this.app.vault.create(padPath, text);
-        }
-        padSaved = text;
-        padWrap.addClass("is-saved");
-        window.setTimeout(() => padWrap.removeClass("is-saved"), 1200);
-      } catch (e: any) {
-        new Notice(`速记保存失败：${e.message}`);
-      }
-    };
-    pad.addEventListener("input", () => {
-      if (padTimer) window.clearTimeout(padTimer);
-      padTimer = window.setTimeout(() => void savePad(), 800);
+    foot.createSpan({ text: padPath });
+    foot.createEl("button", { text: "打开今日速记", cls: "lifeos-btn" }).addEventListener("click", () => {
+      void this.plugin.openScratchpadNote();
     });
-    pad.addEventListener("blur", () => void savePad());
-    const padFoot = padWrap.createDiv({ cls: "lifeos-pad-foot" });
-    padFoot.createSpan({ text: padPath });
-    padFoot.createEl("button", { text: "立即保存", cls: "lifeos-btn" }).addEventListener("click", () => void savePad());
   }
 
 }

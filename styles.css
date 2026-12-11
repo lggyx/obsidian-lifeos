@@ -1612,3 +1612,6 @@
   .lifeos-settings-section { padding: 14px; }
   .lifeos-settings { padding: 16px 10px 32px; }
 }
+
+/* 概览底部：速记单卡 */
+.lifeos-ov-bottom-single { grid-template-columns: 1fr; }

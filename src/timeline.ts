@@ -14,7 +14,7 @@ import { computeFileChanges, ChangesModal } from "./changes";
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings";
+type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings" | "ai";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -37,6 +37,10 @@ export class TimelineView extends ItemView {
   private forceNext = false;
   /** 四象限页签当前选中的任务 ID */
   private selectedTaskId: string | null = null;
+  /** AI 助手会话与待确认动作 */
+  private aiMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
+  private aiPending: import("./ai").AiAction[] = [];
+  private aiBusy = false;
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -104,6 +108,7 @@ export class TimelineView extends ItemView {
       case "projects": await this.renderProjectsTab(root); break;
       case "canvas": await this.renderCanvasTab(root); break;
       case "meetings": await this.renderMeetingsTab(root); break;
+      case "ai": await this.renderAiTab(root); break;
     }
     this.forceNext = false;
 
@@ -143,7 +148,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"],
+      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["ai", "AI"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -1344,5 +1349,183 @@ export class TimelineView extends ItemView {
     }
   }
 
+
+  // ============ AI 页签 ============
+  private async renderAiTab(root: HTMLElement) {
+    const wrap = root.createDiv({ cls: "lifeos-tl-body lifeos-ai" });
+    wrap.createEl("h3", { text: "AI 助手", cls: "lifeos-tl-heading" });
+    wrap.createEl("p", {
+      cls: "lifeos-ov-sub",
+      text: "用自然语言记录笔记和待办，AI 只负责整理，执行前会先让你确认。",
+    });
+
+    if (!this.plugin.ai.isConfigured()) {
+      const box = wrap.createDiv({ cls: "lifeos-ai-setup" });
+      box.createEl("div", { cls: "lifeos-placeholder", text: "还没有配置 AI 接口。请到设置页填写接口地址、API Key 和模型。" });
+      box.createEl("button", { text: "打开设置", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => {
+        (this.app as any).setting.open();
+        (this.app as any).setting.openTabById("lifeos");
+      });
+      return;
+    }
+
+    // 对话记录
+    const chat = wrap.createDiv({ cls: "lifeos-ai-chat" });
+    if (!this.aiMessages.length) {
+      chat.createEl("div", {
+        cls: "lifeos-placeholder",
+        text: "示例：记一下，明天下午三点和设计组开会；或者：提醒我周五前交报价单。",
+      });
+    }
+    for (const msg of this.aiMessages) {
+      const bubble = chat.createDiv({ cls: `lifeos-ai-msg is-${msg.role}` });
+      bubble.createEl("div", { cls: "lifeos-ai-msg-role", text: msg.role === "user" ? "你" : "AI" });
+      bubble.createEl("div", { cls: "lifeos-ai-msg-text", text: msg.content });
+    }
+
+    // 待确认动作
+    if (this.aiPending.length) {
+      const proposal = chat.createDiv({ cls: "lifeos-ai-proposal" });
+      proposal.createEl("div", { cls: "lifeos-ai-proposal-title", text: `待执行操作（${this.aiPending.length}）` });
+      for (const action of this.aiPending) {
+        proposal.createEl("div", { cls: "lifeos-ai-action", text: this.describeAiAction(action) });
+      }
+      const row = proposal.createDiv({ cls: "lifeos-ai-proposal-actions" });
+      const runBtn = row.createEl("button", { text: "执行", cls: "lifeos-btn mod-cta" });
+      runBtn.disabled = this.aiBusy;
+      runBtn.addEventListener("click", () => void this.executeAiActions());
+      row.createEl("button", { text: "取消", cls: "lifeos-btn" }).addEventListener("click", () => {
+        this.aiPending = [];
+        void this.render();
+      });
+    }
+
+    // 输入区
+    const inputRow = wrap.createDiv({ cls: "lifeos-ai-input-row" });
+    const input = inputRow.createEl("textarea", {
+      cls: "lifeos-ai-input",
+      attr: { placeholder: "说点什么，比如：记一下今天的会议结论……", rows: "2" },
+    });
+    input.dataset.lifeosFocus = "ai-input";
+    const send = async () => {
+      const text = input.value.trim();
+      if (!text || this.aiBusy) return;
+      this.aiBusy = true;
+      this.aiPending = [];
+      const history = this.aiMessages.slice();
+      this.aiMessages.push({ role: "user", content: text });
+      input.value = "";
+      void this.render();
+      try {
+        const result = await this.plugin.ai.interpret(text, history);
+        this.aiMessages.push({ role: "assistant", content: result.reply });
+        this.aiPending = result.actions;
+      } catch (e: any) {
+        this.aiMessages.push({ role: "assistant", content: `出错了：${e.message}` });
+      } finally {
+        this.aiBusy = false;
+        void this.render();
+      }
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        void send();
+      }
+    });
+    const sendBtn = inputRow.createEl("button", {
+      text: this.aiBusy ? "思考中…" : "发送",
+      cls: "lifeos-btn mod-cta lifeos-ai-send",
+    });
+    sendBtn.disabled = this.aiBusy;
+    sendBtn.addEventListener("click", () => void send());
+  }
+
+  private describeAiAction(action: import("./ai").AiAction): string {
+    if (action.type === "append_note") return `追加笔记 ${action.path ?? "03-记录/想法.md"}：${action.content.slice(0, 60)}`;
+    if (action.type === "create_note") return `新建笔记 ${action.path}：${action.content.slice(0, 60)}`;
+    return `新建待办：${action.title}${action.due ? `（截止 ${action.due}）` : ""}${action.notes ? ` — ${action.notes.slice(0, 40)}` : ""}`;
+  }
+
+  private async executeAiActions(): Promise<void> {
+    if (this.aiBusy || !this.aiPending.length) return;
+    this.aiBusy = true;
+    let ok = 0;
+    const failures: string[] = [];
+    try {
+      const listId = await this.resolveTaskListId();
+      for (const action of this.aiPending) {
+        try {
+          if (action.type === "append_note") {
+            const path = action.path || "03-记录/想法.md";
+            await this.appendToNote(path, action.content);
+          } else if (action.type === "create_note") {
+            await this.createOrAppendNote(action.path, action.content);
+          } else if (action.type === "create_task") {
+            if (!listId) throw new Error("没有可用的任务列表");
+            await this.plugin.queueTaskCreate(listId, {
+              title: action.title,
+              notes: action.notes,
+              due: action.due,
+              quadrant: action.quadrant,
+            });
+          }
+          ok++;
+        } catch (e: any) {
+          failures.push(`${action.type}: ${e.message}`);
+        }
+      }
+    } finally {
+      this.aiPending = [];
+      this.aiBusy = false;
+      this.aiMessages.push({
+        role: "assistant",
+        content: failures.length
+          ? `完成 ${ok} 项，失败 ${failures.length} 项：${failures.join("；")}`
+          : `已完成 ${ok} 项操作。`,
+      });
+      new Notice(failures.length ? `AI 操作部分失败（${ok} 成功）` : `AI 操作完成（${ok} 项）`);
+      void this.render();
+    }
+  }
+
+  private async resolveTaskListId(): Promise<string | null> {
+    if (this.plugin.settings.taskListId) return this.plugin.settings.taskListId;
+    try {
+      const lists = await this.plugin.tasks.listTaskLists();
+      return lists[0]?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async ensureNoteFolder(path: string): Promise<void> {
+    const idx = path.lastIndexOf("/");
+    if (idx <= 0) return;
+    const folder = path.slice(0, idx);
+    if (!this.app.vault.getAbstractFileByPath(folder)) {
+      try { await this.app.vault.createFolder(folder); } catch { /* 已存在 */ }
+    }
+  }
+
+  private async appendToNote(path: string, content: string): Promise<void> {
+    await this.ensureNoteFolder(path);
+    const stamp = new Date();
+    const line = `\n- ${content}（${String(stamp.getHours()).padStart(2, "0")}:${String(stamp.getMinutes()).padStart(2, "0")}）`;
+    if (await this.app.vault.adapter.exists(path)) {
+      await this.app.vault.adapter.append(path, line);
+    } else {
+      await this.app.vault.create(path, `# 记录\n${line}`);
+    }
+  }
+
+  private async createOrAppendNote(path: string, content: string): Promise<void> {
+    await this.ensureNoteFolder(path);
+    if (await this.app.vault.adapter.exists(path)) {
+      await this.app.vault.adapter.append(path, `\n\n${content}`);
+    } else {
+      await this.app.vault.create(path, content);
+    }
+  }
 
 }

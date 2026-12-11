@@ -9,6 +9,7 @@ import { SyncPlanner, ConflictItem, SyncDecision, SyncMode } from "./sync-engine
 import { MergeConflictModal } from "./merge-modal";
 import { generateReport, reportExists, ReportKind } from "./report";
 import { GoogleCache } from "./cache";
+import { AiClient } from "./ai";
 
 interface LifeOSSettings {
   // Google
@@ -37,6 +38,10 @@ interface LifeOSSettings {
   lastSyncedAt: string;
   /** 任务四象限映射：taskId -> "1" | "2" | "3" | "4" | "inbox" */
   taskQuadrants: Record<string, string>;
+  // AI 助手（OpenAI 兼容接口）
+  aiBaseUrl: string;
+  aiApiKey: string;
+  aiModel: string;
 }
 
 const DEFAULT_SETTINGS: LifeOSSettings = {
@@ -58,6 +63,9 @@ const DEFAULT_SETTINGS: LifeOSSettings = {
   lastSyncedCommit: "",
   lastSyncedAt: "",
   taskQuadrants: {},
+  aiBaseUrl: "",
+  aiApiKey: "",
+  aiModel: "",
 };
 
 export default class LifeOSPlugin extends Plugin {
@@ -66,6 +74,7 @@ export default class LifeOSPlugin extends Plugin {
   calendar!: GoogleCalendar;
   tasks!: GoogleTasks;
   cache!: GoogleCache;
+  ai!: AiClient;
   gh!: GitHubSync;
   tracker!: ChangeTracker;
   planner!: SyncPlanner;
@@ -101,6 +110,11 @@ export default class LifeOSPlugin extends Plugin {
     );
     this.calendar = new GoogleCalendar(this.auth, this.cache);
     this.tasks = new GoogleTasks(this.auth, this.cache);
+    this.ai = new AiClient(() => ({
+      baseUrl: this.settings.aiBaseUrl,
+      apiKey: this.settings.aiApiKey,
+      model: this.settings.aiModel,
+    }));
 
     this.gh = new GitHubSync({
       token: this.settings.ghToken,
@@ -265,10 +279,11 @@ export default class LifeOSPlugin extends Plugin {
   /** ===== 待办修改队列：本地先改→持久化→桌面回写 Google ===== */
   private pendingMutations: Array<{
     id: string;
-    op: "update" | "complete";
+    op: "update" | "complete" | "create";
     listId: string;
-    taskId: string;
+    taskId?: string;
     patch?: { title?: string; notes?: string | null; due?: string | null };
+    create?: { title: string; notes?: string; due?: string | null; quadrant?: string };
     createdAt: string;
   }> = [];
 
@@ -328,14 +343,52 @@ export default class LifeOSPlugin extends Plugin {
     new Notice("改动已记录，桌面端同步后将回写 Google");
   }
 
+  /** 新建任务：桌面直写 Google，移动端入队等桌面回写 */
+  async queueTaskCreate(
+    listId: string,
+    data: { title: string; notes?: string; due?: string | null; quadrant?: string },
+  ): Promise<void> {
+    if (this.canWriteGoogle()) {
+      let createdId = "";
+      try {
+        createdId = await this.tasks.insertTask(listId, data);
+        if (data.quadrant && createdId) {
+          this.settings.taskQuadrants[createdId] = data.quadrant;
+          await this.saveSettings();
+        }
+        new Notice("已创建 Google 待办");
+        try { await this.refreshMobileSnapshot(); } catch { /* 下轮重试 */ }
+        return;
+      } catch (e: any) {
+        new Notice(`Google 创建失败，已转为本地队列：${e.message}`);
+      }
+    }
+    this.pendingMutations.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      op: "create",
+      listId,
+      create: data,
+      createdAt: new Date().toISOString(),
+    });
+    await this.savePendingMutations();
+    new Notice("待办已记录，桌面端同步后将创建到 Google");
+  }
+
   /** 桌面端应用队列中的修改，成功后清空 */
   async flushPendingMutations(): Promise<number> {
     if (!this.canWriteGoogle() || !this.pendingMutations.length) return 0;
     let ok = 0;
     for (const item of [...this.pendingMutations]) {
       try {
-        if (item.op === "complete") await this.tasks.completeTask(item.listId, item.taskId);
-        else if (item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
+        if (item.op === "complete" && item.taskId) await this.tasks.completeTask(item.listId, item.taskId);
+        else if (item.op === "update" && item.taskId && item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
+        else if (item.op === "create" && item.create) {
+          const newId = await this.tasks.insertTask(item.listId, item.create);
+          if (newId && item.create.quadrant) {
+            this.settings.taskQuadrants[newId] = item.create.quadrant;
+            await this.saveSettings();
+          }
+        }
         this.pendingMutations = this.pendingMutations.filter((m) => m.id !== item.id);
         ok++;
       } catch { /* 失败保留在队列中，下次重试 */ }

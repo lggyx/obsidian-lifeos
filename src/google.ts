@@ -467,6 +467,28 @@ export class GoogleTasks {
     return out;
   }
 
+  /** 新建任务；due 传 YYYY-MM-DD */
+  async insertTask(listId: string, data: { title: string; notes?: string; due?: string | null }): Promise<string> {
+    const token = await this.auth.getAccessToken();
+    const body: any = { title: data.title };
+    if (data.notes) body.notes = data.notes;
+    if (data.due) {
+      const m = data.due.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) body.due = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString();
+    }
+    const res = await httpJson(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) throw new Error(`创建任务失败: ${res.status}`);
+    this.cache?.invalidateTasks(listId);
+    return res.data?.id ?? "";
+  }
+
   /** 更新任务字段（标题、备注、截止时间）；due 传 ISO 日期时间，null 清除 */
   async updateTask(
     listId: string,

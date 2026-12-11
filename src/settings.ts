@@ -25,6 +25,7 @@ export class LifeOSSettingTab extends PluginSettingTab {
     this.renderHeader(containerEl);
     this.renderGoogle(containerEl);
     this.renderGithub(containerEl);
+    this.renderAi(containerEl);
     this.renderDanger(containerEl);
     this.renderFooter(containerEl);
   }
@@ -406,6 +407,69 @@ export class LifeOSSettingTab extends PluginSettingTab {
               new Notice(`清理失败：${e.message}`);
             }
           }),
+      );
+  }
+
+  private renderAi(container: HTMLElement) {
+    const section = this.section(container, "ai", "AI 助手", "自然语言记录笔记与待办");
+
+    section.createEl("p", {
+      cls: "lifeos-placeholder",
+      text: "调用 OpenAI 兼容的 Chat Completions 接口（OpenAI / DeepSeek / OpenRouter / 本地代理均可）。API Key 只保存在本机配置中，不入库、不同步。",
+    });
+
+    const cred = this.subsection(section, "接口配置");
+    new Setting(cred)
+      .setName("接口地址")
+      .setDesc("例如 https://api.deepseek.com/v1 或 https://api.openai.com/v1")
+      .addText((text) =>
+        text
+          .setPlaceholder("https://api.deepseek.com/v1")
+          .setValue(this.plugin.settings.aiBaseUrl)
+          .onChange(async (v) => {
+            this.plugin.settings.aiBaseUrl = v.trim();
+            await this.plugin.saveSettings();
+          }),
+      );
+    new Setting(cred)
+      .setName("API Key")
+      .addText((text) => {
+        text.inputEl.type = "password";
+        text
+          .setPlaceholder("sk-...")
+          .setValue(this.plugin.settings.aiApiKey)
+          .onChange(async (v) => {
+            this.plugin.settings.aiApiKey = v.trim();
+            await this.plugin.saveSettings();
+          });
+      });
+    new Setting(cred)
+      .setName("模型")
+      .setDesc("例如 deepseek-chat、gpt-4o-mini")
+      .addText((text) =>
+        text
+          .setPlaceholder("deepseek-chat")
+          .setValue(this.plugin.settings.aiModel)
+          .onChange(async (v) => {
+            this.plugin.settings.aiModel = v.trim();
+            await this.plugin.saveSettings();
+          }),
+      );
+    new Setting(cred)
+      .setName("测试连接")
+      .setDesc("发送一条极短消息验证接口与密钥")
+      .addButton((btn) =>
+        btn.setButtonText("测试").onClick(async () => {
+          btn.setDisabled(true);
+          try {
+            const reply = await this.plugin.ai.chat([{ role: "user", content: "请只回复：ok" }]);
+            new Notice(`连接成功：${reply.slice(0, 40)}`);
+          } catch (e: any) {
+            new Notice(`连接失败：${e.message}`);
+          } finally {
+            btn.setDisabled(false);
+          }
+        }),
       );
   }
 

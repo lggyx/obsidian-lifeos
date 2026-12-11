@@ -101,7 +101,21 @@ export class GitHubSync {
 
   /** 拉取整棵远端树的文件列表（递归） */
   async getSnapshot(commitSha?: string, treeSha?: string): Promise<RemoteSnapshot> {
-    const head = commitSha && treeSha ? { commitSha, treeSha } : await this.getRef();
+    let head: { commitSha: string; treeSha: string };
+    if (commitSha) {
+      let resolvedTree = treeSha;
+      if (!resolvedTree) {
+        // 只给了 commit 时必须查询该 commit 自己的 tree，不能用当前分支 HEAD 的 tree
+        const commit = await this.api(
+          "GET",
+          `/repos/${this.cfg.owner}/${this.cfg.repo}/git/commits/${commitSha}`,
+        );
+        resolvedTree = commit.tree.sha;
+      }
+      head = { commitSha, treeSha: resolvedTree! };
+    } else {
+      head = await this.getRef();
+    }
     const tree = await this.api(
       "GET",
       `/repos/${this.cfg.owner}/${this.cfg.repo}/git/trees/${head.treeSha}?recursive=1`,

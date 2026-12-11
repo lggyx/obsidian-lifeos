@@ -372,6 +372,46 @@ export default class LifeOSPlugin extends Plugin {
     }
   }
 
+  /** 列出本地存在、远端分支没有的文件（用于清理远程已删除的残留） */
+  async findLocalExtras(): Promise<string[]> {
+    const [local, remote] = await Promise.all([
+      this.tracker.scanWithContents(),
+      this.gh.getSnapshot(),
+    ]);
+    const extras: string[] = [];
+    for (const path of local.keys()) {
+      if (!remote.files.has(path)) extras.push(path);
+    }
+    return extras.sort();
+  }
+
+  /** 清理本地多余文件：列出清单，用户确认后移入回收站 */
+  async cleanupLocalExtras(): Promise<void> {
+    if (this.syncing) throw new Error("正在同步中，请稍候");
+    const extras = await this.findLocalExtras();
+    if (!extras.length) {
+      new Notice("本地没有多余文件，与远端一致");
+      return;
+    }
+    const lines = extras.slice(0, 30).map((p) => `· ${p}`).join("\n");
+    const more = extras.length > 30 ? `\n… 等共 ${extras.length} 个文件` : "";
+    const ok = window.confirm(
+      `以下 ${extras.length} 个文件只在本地存在、远端没有：\n\n${lines}${more}\n\n` +
+      `它们可能是远程已删除的残留，也可能是还没推送的新文件。确认后全部移入回收站（可从回收站恢复）。\n\n继续？`,
+    );
+    if (!ok) return;
+    let removed = 0;
+    for (const path of extras) {
+      try {
+        await this.trashVaultFile(path);
+        removed++;
+      } catch { /* 单个失败跳过 */ }
+    }
+    await this.audit("cleanup", `清理本地多余文件 ${removed} 个`, "", "本地回收站", true);
+    new Notice(`已移入回收站 ${removed} 个文件`);
+    this.refreshViews();
+  }
+
   /** 重建 GitHubSync（token/repo 变更后调用） */
   rebuildGH() {
     this.gh = new GitHubSync({
@@ -523,14 +563,6 @@ export default class LifeOSPlugin extends Plugin {
     const { vault, fileManager } = this.app;
     void fileManager;
 
-    // pull-only 不做任何写入远端，直接以远端 HEAD 为基准
-    if (pullOnly) {
-      this.settings.lastSyncedCommit = plan.remoteHead;
-      this.settings.lastSyncedAt = new Date().toISOString();
-      await this.saveSettings();
-      return null;
-    }
-
     // 1. 把远端改动写到本地（走 vault API，保持索引一致）
     for (const { path, remoteSha } of plan.pull) {
       const buf = await this.gh.getBlob(remoteSha);
@@ -544,6 +576,23 @@ export default class LifeOSPlugin extends Plugin {
     // 2. 远端已删除的文件从本地移除（进回收站）
     for (const path of plan.localRemove) {
       await this.trashVaultFile(path);
+    }
+
+    // pull-only 到此为止：本地已同步到远端 HEAD，不向远端写任何东西
+    if (pullOnly) {
+      this.settings.lastSyncedCommit = plan.remoteHead;
+      this.settings.lastSyncedAt = new Date().toISOString();
+      await this.saveSettings();
+      if (plan.pull.length || plan.localRemove.length) {
+        await this.audit(
+          "pull",
+          `拉取 ${plan.pull.length} 个文件、删除 ${plan.localRemove.length} 个`,
+          plan.remoteHead,
+          "GitHub API",
+          true,
+        );
+      }
+      return null;
     }
 
     // 3. 推送：本地改动上传 + 本地已删除的文件通知远端删除

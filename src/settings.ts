@@ -392,6 +392,21 @@ export class LifeOSSettingTab extends PluginSettingTab {
           }
         }),
       );
+    new Setting(snapshotSection)
+      .setName("清理本地多余文件")
+      .setDesc("列出本地有、远端没有的文件（远程已删除的残留或尚未推送的新文件），确认后移入回收站")
+      .addButton((btn) =>
+        btn
+          .setButtonText("检查并清理…")
+          .setWarning()
+          .onClick(async () => {
+            try {
+              await this.plugin.cleanupLocalExtras();
+            } catch (e: any) {
+              new Notice(`清理失败：${e.message}`);
+            }
+          }),
+      );
   }
 
   private renderDanger(container: HTMLElement) {

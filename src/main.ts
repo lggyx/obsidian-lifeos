@@ -779,8 +779,11 @@ export default class LifeOSPlugin extends Plugin {
 
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TIMELINE)) {
+      const view = leaf.view as TimelineView;
+      // 用户正在输入时跳过本轮刷新，避免抢焦点
+      if (view.isUserEditing?.()) continue;
       // 定时刷新要真正拉新数据，绕过 5 分钟缓存
-      void (leaf.view as TimelineView).refresh({ force: true });
+      void view.refresh({ force: true });
     }
   }
 

@@ -64,8 +64,35 @@ export class TimelineView extends ItemView {
     await this.render();
   }
 
+  /** 用户是否正在本面板内输入（定时刷新应跳过，避免抢焦点） */
+  isUserEditing(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !this.contentEl.contains(active)) return false;
+    return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable;
+  }
+
   private async render() {
     const root = this.contentEl;
+
+    // 重绘前记住输入焦点与光标位置，重绘后恢复，避免同步/定时刷新打断输入
+    const active = document.activeElement as HTMLElement | null;
+    let focusKey: string | null = null;
+    let selStart: number | null = null;
+    let selEnd: number | null = null;
+    let caretText: { text: string; offset: number } | null = null;
+    let typedValue: string | null = null;
+    if (active && root.contains(active)) {
+      focusKey = active.dataset.lifeosFocus ?? null;
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+        selStart = active.selectionStart;
+        selEnd = active.selectionEnd;
+        typedValue = active.value;
+      } else if (active.isContentEditable) {
+        const sel = window.getSelection();
+        caretText = { text: active.textContent ?? "", offset: sel?.anchorOffset ?? 0 };
+      }
+    }
+
     root.empty();
     root.addClass("lifeos-timeline");
 
@@ -79,6 +106,34 @@ export class TimelineView extends ItemView {
       case "meetings": await this.renderMeetingsTab(root); break;
     }
     this.forceNext = false;
+
+    // 恢复焦点与光标
+    if (focusKey) {
+      const el = root.querySelector<HTMLElement>(`[data-lifeos-focus="${CSS.escape(focusKey)}"]`);
+      if (el) {
+        if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && typedValue !== null && el.value !== typedValue) {
+          el.value = typedValue;
+        }
+        if (caretText && el.isContentEditable && el.textContent !== caretText.text) {
+          el.textContent = caretText.text;
+        }
+        el.focus();
+        if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && selStart !== null) {
+          try { el.setSelectionRange(selStart, selEnd ?? selStart); } catch { /* ignore */ }
+        } else if (caretText && el.isContentEditable) {
+          try {
+            const range = document.createRange();
+            const node = el.firstChild ?? el;
+            const offset = Math.min(caretText.offset, node.textContent?.length ?? 0);
+            range.setStart(node, offset);
+            range.collapse(true);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+          } catch { /* ignore */ }
+        }
+      }
+    }
   }
 
   /** 顶部：标签切换 + 时间粒度切换 + 前后导航 */
@@ -714,6 +769,7 @@ export class TimelineView extends ItemView {
       cls: "lifeos-qcard-note" + (t.notes ? "" : " is-empty"),
       text: t.notes || "＋ 添加简介…",
     });
+    note.dataset.lifeosFocus = `note-${t.id}`;
     note.addEventListener("click", (e) => {
       e.stopPropagation();
       card.draggable = false;
@@ -1296,7 +1352,7 @@ export class TimelineView extends ItemView {
   private async renderScratchpad(sec: HTMLElement) {
     // 一行快速记录：追加到 03-记录/想法.md
     const ideaWrap = sec.createDiv({ cls: "lifeos-tl-idea" });
-    const input = ideaWrap.createEl("input", { type: "text", placeholder: "想到什么，记一笔（回车提交）…" });
+    const input = ideaWrap.createEl("input", { type: "text", placeholder: "想到什么，记一笔（回车提交）…", attr: { "data-lifeos-focus": "scratch" } });
     const submit = async () => {
       const text = input.value.trim();
       if (!text) return;

@@ -213,15 +213,30 @@ export class GitHubSync {
     return { commitSha: newCommit.sha };
   }
 
-  /** 覆盖前创建远端备份分支，返回分支名 */
-  async createBackupBranch(fromSha: string, deviceName: string): Promise<string> {
-    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  /**
+   * 覆盖前把远端当前内容备份到固定分支 lifeos-backup/<设备>。
+   * 分支已存在时直接强制覆盖其内容，不新建分支、不按时间累积。
+   */
+  async backupToBranch(fromSha: string, deviceName: string): Promise<string> {
     const device = (deviceName || "device").replace(/[^A-Za-z0-9._-]/g, "-");
-    const branch = `lifeos-backup/${device}-${stamp}`;
-    await this.api("POST", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/refs`, {
-      ref: `refs/heads/${branch}`,
-      sha: fromSha,
-    });
+    const branch = `lifeos-backup/${device}`;
+    const ref = `refs/heads/${branch}`;
+    try {
+      await this.api("POST", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/refs`, {
+        ref,
+        sha: fromSha,
+      });
+    } catch (e: any) {
+      if (e.status === 422 || e.status === 409) {
+        // 分支已存在：强制覆盖备份分支指向的内容
+        await this.api("PATCH", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+          sha: fromSha,
+          force: true,
+        });
+      } else {
+        throw e;
+      }
+    }
     return branch;
   }
 

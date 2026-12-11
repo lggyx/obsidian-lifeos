@@ -281,13 +281,13 @@ export default class LifeOSPlugin extends Plugin {
     this.syncing = true;
     try {
       const remote = await this.gh.getRef();
-      const backup = await this.gh.createBackupBranch(remote.commitSha, this.settings.deviceName);
-      new Notice(`已创建备份分支：${backup}`);
+      const backup = await this.gh.backupToBranch(remote.commitSha, this.settings.deviceName);
+      new Notice(`远端原内容已备份到分支：${backup}`);
 
       const localFiles = await this.tracker.scanWithContents();
       const uploads = [...localFiles].map(([path, content]) => ({ path, content }));
       const now = new Date().toISOString();
-      const msg = `chore: 强制以本地覆盖远端\n\n设备：${this.settings.deviceName}\n时间：${now}\n备份分支：${backup}\n说明：用户主动发起的强制覆盖，远端原内容已备份`;
+      const msg = `chore: 强制以本地覆盖远端\n\n设备：${this.settings.deviceName}\n时间：${now}\n备份分支：${backup}\n说明：用户主动发起的强制覆盖，远端原内容已备份到该分支`;
 
       // 构建完整树（删除远端所有文件，再上传本地全部）
       const remoteFiles = await this.gh.listFiles();
@@ -310,21 +310,23 @@ export default class LifeOSPlugin extends Plugin {
   }
 
   private confirmOverwrite(): Promise<boolean> {
+    const repo = this.settings.ghRepo;
+    const branch = this.settings.ghBranch;
     return new Promise((resolve) => {
       const modal = new (class extends Modal {
         private input = "";
         onOpen() {
           this.setTitle("强制以本地覆盖远端");
           this.contentEl.createEl("p", {
-            text: `此操作会：\n1. 在远端创建备份分支保存当前内容\n2. 用本地完整文件集覆盖远端 ${this.app ? (this.app as any).plugins.plugins.lifeos?.settings.ghRepo : "仓库"} 的 main 分支\n\n请输入仓库名以确认：`,
+            text: `此操作会：\n1. 把远端当前内容备份到固定分支 lifeos-backup/<设备>（已有备份则覆盖备份）\n2. 用本地完整文件集覆盖远端 ${repo} 的 ${branch} 分支\n\n请输入仓库名以确认：`,
           });
-          const setting = new Setting(this.contentEl).addText((t) => {
-            t.setPlaceholder("life-os");
+          new Setting(this.contentEl).addText((t) => {
+            t.setPlaceholder(repo);
             t.onChange((v) => { this.input = v; });
           });
           const footer = this.contentEl.createDiv({ cls: "lifeos-merge-footer" });
           footer.createEl("button", { text: "确认覆盖", cls: "lifeos-btn mod-warning" }).addEventListener("click", () => {
-            resolve(this.input.trim() === "life-os");
+            resolve(this.input.trim() === repo);
             this.close();
           });
           footer.createEl("button", { text: "取消", cls: "lifeos-btn" }).addEventListener("click", () => {

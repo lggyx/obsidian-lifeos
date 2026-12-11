@@ -141,23 +141,25 @@ export class LifeOSView extends ItemView {
       }
 
       const actions = container.createDiv({ cls: "lifeos-git-actions" });
-      const syncBtn = actions.createEl("button", { text: "推送到 GitHub", cls: "lifeos-btn" });
-      syncBtn.disabled = total === 0 || this.plugin.syncing;
+      const syncBtn = actions.createEl("button", { text: "同步到 GitHub", cls: "lifeos-btn" });
+      syncBtn.disabled = this.plugin.syncing;
       syncBtn.addEventListener("click", async () => {
-        const ok = window.confirm(
-          `推送 ${changes.modified.length} 个文件、删除 ${changes.deleted.length} 个到 ${this.plugin.settings.ghOwner}/${this.plugin.settings.ghRepo}@${this.plugin.settings.ghBranch}？`,
-        );
-        if (!ok) return;
         syncBtn.disabled = true;
-        syncBtn.textContent = "推送中…";
+        syncBtn.textContent = "同步中…";
         try {
           const sha = await this.plugin.doSync();
-          new (require("obsidian").Notice)(sha ? `推送成功 ${sha.slice(0, 7)}` : "没有需要同步的改动");
+          new (require("obsidian").Notice)(sha ? `同步成功 ${sha.slice(0, 7)}` : "已同步");
         } catch (e: any) {
-          new (require("obsidian").Notice)(`推送失败：${e.message}`);
+          new (require("obsidian").Notice)(`同步失败：${e.message}`);
         }
         this.refresh();
       });
+      if (this.plugin.pendingConflicts.length) {
+        const resolveBtn = actions.createEl("button", { text: `解决冲突（${this.plugin.pendingConflicts.length}）`, cls: "lifeos-btn mod-warning" });
+        resolveBtn.addEventListener("click", () => {
+          (this.plugin as any).openMergeModal?.();
+        });
+      }
     } catch (e: any) {
       container.setText(`同步状态失败：${e.message}`);
     }

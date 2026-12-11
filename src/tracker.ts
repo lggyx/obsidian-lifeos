@@ -156,4 +156,36 @@ export class ChangeTracker {
   async readLocal(rel: string): Promise<Buffer> {
     return fs.readFile(path.join(this.vaultPath, rel));
   }
+
+  /** 扫描全部未忽略文件并读取内容（供同步引擎做三方合并） */
+  async scanWithContents(): Promise<Map<string, Buffer>> {
+    const result = new Map<string, Buffer>();
+    const ignores = [...DEFAULT_IGNORES, ...this.extraIgnorePatterns];
+
+    const walk = async (dir: string) => {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const e of entries) {
+        const abs = path.join(dir, e.name);
+        const rel = path.relative(this.vaultPath, abs).replace(/\\/g, "/");
+
+        if (this.isIgnored(rel, ignores)) continue;
+
+        if (e.isDirectory()) {
+          await walk(abs);
+        } else if (e.isFile()) {
+          const stat = await fs.stat(abs);
+          if (stat.size > 10 * 1024 * 1024) continue;
+          result.set(rel, await fs.readFile(abs));
+        }
+      }
+    };
+    await walk(this.vaultPath);
+    return result;
+  }
+
+  /** 计算 git blob sha1（与远端 tree 里的 sha 对比用） */
+  gitBlobSha(buf: Buffer): string {
+    const header = `blob ${buf.length}\0`;
+    return crypto.createHash("sha1").update(Buffer.concat([Buffer.from(header, "utf-8"), buf])).digest("hex");
+  }
 }

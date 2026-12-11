@@ -1,23 +1,36 @@
 // GitHub API 同步：不使用本地 git 命令，全部走 REST API
 // 文档：https://docs.github.com/en/rest/git/trees
+// v2：支持基准 commit 快照、远端文件拉取、原子 ref 更新和强制覆盖（带备份）
 
 export interface GHConfig {
   token: string;          // PAT（fine-grained，需要 Contents 读写）
-  owner: string;          // 例如 lggyx
-  repo: string;           // 例如 life-os
-  branch: string;         // 例如 main
+  owner: string;
+  repo: string;
+  branch: string;
 }
 
-export interface RemoteStatus {
-  reachable: boolean;
-  branchSha?: string;     // 远端分支最新 commit
-  ahead?: number;         // 本地领先远端的 commit 数（仅本地有 git 仓库时可算）
-  message?: string;
+export interface RemoteFileRef {
+  path: string;
+  sha: string;            // blob sha
+  size: number;
 }
 
-interface LocalFile {
-  path: string;           // 相对仓库根目录，使用 / 分隔
-  content: Buffer;        // 文件内容
+export interface RemoteSnapshot {
+  commitSha: string;      // 分支 HEAD commit
+  treeSha: string;
+  files: Map<string, RemoteFileRef>;
+}
+
+export interface PushResult {
+  commitSha: string;
+}
+
+/** 远端在推送期间又被别的设备更新时抛出，由上层决定是否重算 */
+export class RemoteMovedError extends Error {
+  constructor(public expected: string, public actual: string) {
+    super(`远端分支已从 ${expected.slice(0, 7)} 移动到 ${actual.slice(0, 7)}，需要重新计算合并`);
+    this.name = "RemoteMovedError";
+  }
 }
 
 export class GitHubSync {
@@ -38,83 +51,73 @@ export class GitHubSync {
     let data: any = {};
     try { data = text ? JSON.parse(text) : {}; } catch { /* ignore */ }
     if (!res.ok) {
-      throw new Error(`GitHub ${res.status}: ${data.message ?? text.slice(0, 200)}`);
+      const err = new Error(`GitHub ${res.status}: ${data.message ?? text.slice(0, 200)}`) as any;
+      err.status = res.status;
+      throw err;
     }
     return data;
   }
 
   /** 校验 token + 仓库 + 分支是否可用 */
-  async check(): Promise<RemoteStatus> {
+  async check(): Promise<{ reachable: boolean; branchSha?: string; message?: string }> {
     try {
-      const ref = await this.api(
-        "GET",
-        `/repos/${this.cfg.owner}/${this.cfg.repo}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`,
-      );
-      return { reachable: true, branchSha: ref.object.sha };
+      const ref = await this.getRef();
+      return { reachable: true, branchSha: ref.commitSha };
     } catch (e: any) {
       return { reachable: false, message: e.message };
     }
   }
 
-  /**
-   * 把一批本地文件作为一个 commit 推送到远端分支。
-   * 使用 Trees API：一次调用建整棵树，再建 commit，再更新 ref。
-   *
-   * @param files 要提交的文件（新增/修改），deletions 为要删除的路径
-   * @param message commit message
-   * @param onProgress 上传进度回调（blob 逐个上传时）
-   */
-  async pushCommit(
-    files: LocalFile[],
-    deletions: string[],
-    message: string,
-    onProgress?: (done: number, total: number) => void,
-  ): Promise<string> {
-    const { owner, repo, branch } = this.cfg;
+  async getRef(): Promise<{ commitSha: string; treeSha: string }> {
+    const ref = await this.api(
+      "GET",
+      `/repos/${this.cfg.owner}/${this.cfg.repo}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`,
+    );
+    const commit = await this.api(
+      "GET",
+      `/repos/${this.cfg.owner}/${this.cfg.repo}/git/commits/${ref.object.sha}`,
+    );
+    return { commitSha: commit.sha, treeSha: commit.tree.sha };
+  }
 
-    // 1. 拿当前分支 HEAD commit 和 base tree
-    const ref = await this.api("GET", `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
-    const headSha = ref.object.sha;
-    const headCommit = await this.api("GET", `/repos/${owner}/${repo}/git/commits/${headSha}`);
-    const baseTree = headCommit.tree.sha;
-
-    // 2. 逐文件上传 blob（GitHub Trees API 接受 base64 内容，但大文件走 blob 更稳）
-    const treeItems: any[] = [];
-    let done = 0;
-    for (const f of files) {
-      const blob = await this.api("POST", `/repos/${owner}/${repo}/git/blobs`, {
-        content: f.content.toString("base64"),
-        encoding: "base64",
-      });
-      treeItems.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
-      done++;
-      onProgress?.(done, files.length);
+  /** 分支不存在（空仓库）时返回 null，便于首次初始化 */
+  async tryGetRef(): Promise<{ commitSha: string; treeSha: string } | null> {
+    try {
+      return await this.getRef();
+    } catch (e: any) {
+      if (e.status === 409 || e.status === 404 || /409|404|Not Found|empty/i.test(e.message)) return null;
+      throw e;
     }
-    // 删除的文件：sha=null 表示从树中移除
-    for (const p of deletions) {
-      treeItems.push({ path: p, mode: "100644", type: "blob", sha: null });
+  }
+
+  /** 拉取整棵远端树的文件列表（递归） */
+  async getSnapshot(commitSha?: string, treeSha?: string): Promise<RemoteSnapshot> {
+    const head = commitSha && treeSha ? { commitSha, treeSha } : await this.getRef();
+    const tree = await this.api(
+      "GET",
+      `/repos/${this.cfg.owner}/${this.cfg.repo}/git/trees/${head.treeSha}?recursive=1`,
+    );
+    if (tree.truncated) {
+      throw new Error("远端文件树过大（truncated），无法安全同步；请减少 vault 内文件数量或改用本地 git 同步");
     }
+    const files = new Map<string, RemoteFileRef>();
+    for (const item of tree.tree ?? []) {
+      if (item.type !== "blob") continue;
+      files.set(item.path, { path: item.path, sha: item.sha, size: item.size ?? 0 });
+    }
+    return { commitSha: head.commitSha, treeSha: head.treeSha, files };
+  }
 
-    // 3. 建新 tree
-    const newTree = await this.api("POST", `/repos/${owner}/${repo}/git/trees`, {
-      base_tree: baseTree,
-      tree: treeItems,
-    });
+  /** 读取基准 commit 的文件快照（即使远端 main 已前进，历史 commit 仍可读） */
+  async getBaseSnapshot(commitSha: string): Promise<RemoteSnapshot> {
+    return this.getSnapshot(commitSha);
+  }
 
-    // 4. 建 commit
-    const newCommit = await this.api("POST", `/repos/${owner}/${repo}/git/commits`, {
-      message,
-      tree: newTree.sha,
-      parents: [headSha],
-    });
-
-    // 5. 更新分支 ref（fast-forward，不用 force）
-    await this.api("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
-      sha: newCommit.sha,
-      force: false,
-    });
-
-    return newCommit.sha;
+  /** 下载远端 blob 内容 */
+  async getBlob(sha: string): Promise<Buffer> {
+    const data = await this.api("GET", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/blobs/${sha}`);
+    if (data.encoding !== "base64") throw new Error(`blob ${sha} 编码不是 base64`);
+    return Buffer.from(data.content.replace(/\s/g, ""), "base64");
   }
 
   /** 读取远端文件（用于对比 / 拉取） */
@@ -131,21 +134,115 @@ export class GitHubSync {
     }
   }
 
-  /** 列出远端整棵树的文件路径（递归） */
-  async listFiles(): Promise<Map<string, string>> {
-    const ref = await this.api(
-      "GET",
-      `/repos/${this.cfg.owner}/${this.cfg.repo}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`,
-    );
-    const commit = await this.api("GET", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/commits/${ref.object.sha}`);
-    const tree = await this.api(
-      "GET",
-      `/repos/${this.cfg.owner}/${this.cfg.repo}/git/trees/${commit.tree.sha}?recursive=1`,
-    );
-    const map = new Map<string, string>();
-    for (const item of tree.tree ?? []) {
-      if (item.type === "blob") map.set(item.path, item.sha);
+  /**
+   * 原子推送：基于 expectedHead 建树、建 commit、更新 ref。
+   * ref 更新用 force=false；如果远端 HEAD 已经不是 expectedHead（别的设备先推了），
+   * PATCH 会被 GitHub 拒绝，这里转成 RemoteMovedError 让上层重算。
+   */
+  async pushCommit(
+    files: Array<{ path: string; content: Buffer }>,
+    deletions: string[],
+    message: string,
+    expectedHead: string | null,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<PushResult> {
+    const { owner, repo, branch } = this.cfg;
+
+    // 1. 重新确认当前 HEAD（可能已被其他设备推进）
+    const current = expectedHead ? await this.tryGetRef() : null;
+    const head = current ?? (expectedHead ? null : null);
+    // 推送前远端 HEAD 必须仍等于调用方看到的 expectedHead，否则拒绝继续
+    if (expectedHead && head && head.commitSha !== expectedHead) {
+      throw new RemoteMovedError(expectedHead, head.commitSha);
     }
+    const baseCommit = head ?? null;
+    const baseTree = baseCommit?.treeSha ?? null;
+
+    // 2. 逐文件上传 blob
+    const treeItems: any[] = [];
+    let done = 0;
+    for (const f of files) {
+      const blob = await this.api("POST", `/repos/${owner}/${repo}/git/blobs`, {
+        content: f.content.toString("base64"),
+        encoding: "base64",
+      });
+      treeItems.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
+      done++;
+      onProgress?.(done, files.length);
+    }
+    // 删除的文件：sha=null 表示从树中移除
+    for (const p of deletions) {
+      treeItems.push({ path: p, mode: "100644", type: "blob", sha: null });
+    }
+    if (!treeItems.length) return { commitSha: baseCommit?.commitSha ?? "" };
+
+    // 3. 建新树（基于远端最新树）
+    const newTree = await this.api("POST", `/repos/${owner}/${repo}/git/trees`, {
+      ...(baseTree ? { base_tree: baseTree } : {}),
+      tree: treeItems,
+    });
+
+    // 4. 建 commit（单父；本地合并结果就是一个新的常规提交）
+    const newCommit = await this.api("POST", `/repos/${owner}/${repo}/git/commits`, {
+      message,
+      tree: newTree.sha,
+      ...(baseCommit ? { parents: [baseCommit.commitSha] } : {}),
+    });
+
+    // 5. 更新分支 ref（force=false：远端若已移动，GitHub 返回 422，这里转为 RemoteMovedError）
+    if (baseCommit) {
+      try {
+        await this.api("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+          sha: newCommit.sha,
+          force: false,
+        });
+      } catch (e: any) {
+        if (e.status === 422 || e.status === 409) {
+          const latest = await this.getRef();
+          throw new RemoteMovedError(baseCommit.commitSha, latest.commitSha);
+        }
+        throw e;
+      }
+    } else {
+      // 空仓库：首次创建分支
+      await this.api("POST", `/repos/${owner}/${repo}/git/refs`, {
+        ref: `refs/heads/${branch}`,
+        sha: newCommit.sha,
+      });
+    }
+    return { commitSha: newCommit.sha };
+  }
+
+  /** 覆盖前创建远端备份分支，返回分支名 */
+  async createBackupBranch(fromSha: string, deviceName: string): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    const device = (deviceName || "device").replace(/[^A-Za-z0-9._-]/g, "-");
+    const branch = `lifeos-backup/${device}-${stamp}`;
+    await this.api("POST", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/refs`, {
+      ref: `refs/heads/${branch}`,
+      sha: fromSha,
+    });
+    return branch;
+  }
+
+  /** 强制覆盖：把分支指到指定 commit。仅由“强制覆盖”入口调用，不参与正常同步 */
+  async forceUpdateRef(newSha: string, expectCurrent: string): Promise<void> {
+    // 覆盖前再核对一次当前远端，避免 A、B 两台设备同时强推互相覆盖
+    const current = await this.getRef();
+    if (current.commitSha !== expectCurrent) {
+      throw new RemoteMovedError(expectCurrent, current.commitSha);
+    }
+    await this.api("PATCH", `/repos/${this.cfg.owner}/${this.cfg.repo}/git/refs/heads/${encodeURIComponent(this.cfg.branch)}`, {
+      sha: newSha,
+      force: true,
+    });
+  }
+
+  /** 列出远端整棵树的文件路径（递归，兼容旧接口） */
+  async listFiles(): Promise<Map<string, string>> {
+    const snap = await this.getSnapshot();
+    const map = new Map<string, string>();
+    for (const [path, ref] of snap.files) map.set(path, ref.sha);
     return map;
   }
 }

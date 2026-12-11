@@ -222,3 +222,86 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ===== 冲突合并窗口 ===== */
+.lifeos-merge-modal .modal {
+  width: min(920px, 92vw);
+  max-height: 86vh;
+}
+.lifeos-merge-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.lifeos-merge-kind {
+  color: var(--text-muted);
+  font-size: 0.85em;
+  margin: 4px 0;
+}
+.lifeos-merge-actions {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+.lifeos-merge-editor-wrap {
+  margin: 8px 0;
+}
+.lifeos-merge-editor-label {
+  font-size: 0.8em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.lifeos-merge-editor {
+  width: 100%;
+  min-height: 180px;
+  font-family: var(--font-monospace);
+  font-size: 0.85em;
+  resize: vertical;
+}
+.lifeos-merge-details {
+  margin: 8px 0;
+}
+.lifeos-merge-details summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.lifeos-merge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+.lifeos-merge-pane {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 6px;
+  background: var(--background-secondary);
+}
+.lifeos-merge-pane-title {
+  font-size: 0.75em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.lifeos-merge-pane pre {
+  font-size: 0.75em;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 180px;
+  overflow: auto;
+  cursor: pointer;
+  margin: 0;
+}
+.lifeos-merge-pane pre:hover {
+  background: var(--background-modifier-hover);
+}
+.lifeos-merge-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.lifeos-danger button {
+  color: var(--text-error);
+}

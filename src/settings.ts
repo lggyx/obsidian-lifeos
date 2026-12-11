@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import type LifeOSPlugin from "./main";
 
 export class LifeOSSettingTab extends PluginSettingTab {
@@ -203,6 +203,19 @@ export class LifeOSSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("同步基准 commit")
+      .setDesc("上次成功同步的远端 commit，用于三方合并；一般无需手动修改。清空后下次同步将重建基准。")
+      .addText((text) =>
+        text
+          .setPlaceholder("（空 = 从未同步）")
+          .setValue(this.plugin.settings.lastSyncedCommit)
+          .onChange(async (v) => {
+            this.plugin.settings.lastSyncedCommit = v.trim();
+            await this.plugin.saveSettings();
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("刷新间隔（分钟）")
       .addSlider((s) =>
         s
@@ -213,6 +226,29 @@ export class LifeOSSettingTab extends PluginSettingTab {
             this.plugin.settings.refreshIntervalMinutes = v;
             await this.plugin.saveSettings();
             this.plugin.restartRefreshTimer();
+          }),
+      );
+
+    containerEl.createEl("h3", { text: "危险操作" });
+
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "强制覆盖会用本地全部文件替换远端分支内容。覆盖前会自动创建备份分支（lifeos-backup/<设备>/<时间>）保存远端原内容。自动同步永远不会触发此操作。",
+    });
+
+    new Setting(containerEl)
+      .setName("强制以本地覆盖远端")
+      .setClass("lifeos-danger")
+      .addButton((btn) =>
+        btn
+          .setButtonText("强制覆盖…")
+          .setWarning()
+          .onClick(async () => {
+            try {
+              await this.plugin.forceOverwrite();
+            } catch (e: any) {
+              new Notice(`强制覆盖失败：${e.message}`);
+            }
           }),
       );
   }

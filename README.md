@@ -26,6 +26,12 @@
 - Google 功能需要桌面环境中的 OAuth 授权流程（移动端不支持授权，见下方移动端说明）。
 - GitHub 同步需要 fine-grained Personal Access Token，授予目标仓库 **Contents: Read and write** 权限。
 
+### 通过 BRAT 安装（手机/桌面均可）
+
+1. 在 Obsidian 的社区插件市场安装并启用 **BRAT**（Beta Reviewers Auto-update Tool）。
+2. 打开 BRAT 设置，点击 **Add Beta plugin**，输入 `lggyx/obsidian-lifeos`，确认添加。
+3. 在第三方插件列表中启用 **LifeOS**。之后插件有新版本时 BRAT 会自动更新。
+
 ### 移动端
 
 插件已改为使用 Obsidian 官方 API（Vault Adapter + requestUrl），桌面与移动端都可以加载。移动端目前的能力边界：

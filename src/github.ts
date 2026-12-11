@@ -73,7 +73,7 @@ export class GitHubSync {
     }
   }
 
-  async getRef(): Promise<{ commitSha: string; treeSha: string }> {
+  async getRef(): Promise<{ commitSha: string; treeSha: string; committedAt: string | null }> {
     const ref = await this.api(
       "GET",
       `/repos/${this.cfg.owner}/${this.cfg.repo}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`,
@@ -82,11 +82,15 @@ export class GitHubSync {
       "GET",
       `/repos/${this.cfg.owner}/${this.cfg.repo}/git/commits/${ref.object.sha}`,
     );
-    return { commitSha: commit.sha, treeSha: commit.tree.sha };
+    return {
+      commitSha: commit.sha,
+      treeSha: commit.tree.sha,
+      committedAt: commit.committer?.date ?? commit.author?.date ?? null,
+    };
   }
 
   /** 分支不存在（空仓库）时返回 null，便于首次初始化 */
-  async tryGetRef(): Promise<{ commitSha: string; treeSha: string } | null> {
+  async tryGetRef(): Promise<{ commitSha: string; treeSha: string; committedAt: string | null } | null> {
     try {
       return await this.getRef();
     } catch (e: any) {

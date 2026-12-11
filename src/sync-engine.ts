@@ -20,6 +20,8 @@ export interface ConflictItem {
   outcome?: MergeOutcome;        // content 冲突时提供
 }
 
+export type SyncMode = "two-way" | "push-only" | "pull-only";
+
 export interface SyncPlan {
   /** 本地改了、远端没改 → 上传本地 */
   upload: Array<{ path: string; content: Buffer }>;
@@ -31,6 +33,8 @@ export interface SyncPlan {
   remoteRemove: string[];
   /** 需要人工处理的冲突 */
   conflicts: ConflictItem[];
+  /** 远端 HEAD commit 时间（用于远端比本地新的保护判断） */
+  remoteCommittedAt: string | null;
   /** 本轮推送要基于的远端 HEAD */
   remoteHead: string;
   /** 是否是首次建立基准（本地全新覆盖远端的保护标记） */
@@ -50,8 +54,9 @@ export class SyncPlanner {
   ) {}
 
   /** 计算同步计划。baseHead = 上次成功同步的远端 commit（null 表示从未同步） */
-  async plan(baseHead: string | null): Promise<SyncPlan> {
-    const remote = await this.gh.getSnapshot();
+  async plan(baseHead: string | null, mode: SyncMode = "two-way"): Promise<SyncPlan> {
+    const remoteRef = await this.gh.getRef();
+    const remote = await this.gh.getSnapshot(remoteRef.commitSha, remoteRef.treeSha);
     const baseFiles = baseHead
       ? (await this.gh.getBaseSnapshot(baseHead).catch(() => null))?.files ?? null
       : null;
@@ -207,6 +212,7 @@ export class SyncPlanner {
       localRemove,
       remoteRemove,
       conflicts,
+      remoteCommittedAt: remoteRef.committedAt,
       remoteHead: remote.commitSha,
       firstSync: !hasBase,
     };

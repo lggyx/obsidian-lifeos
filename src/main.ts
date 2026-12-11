@@ -5,7 +5,7 @@ import { LifeOSSettingTab } from "./settings";
 import { GoogleAuth, GoogleCalendar, GoogleTasks } from "./google";
 import { GitHubSync, RemoteMovedError } from "./github";
 import { ChangeTracker } from "./tracker";
-import { SyncPlanner, ConflictItem, SyncDecision } from "./sync-engine";
+import { SyncPlanner, ConflictItem, SyncDecision, SyncMode } from "./sync-engine";
 import { MergeConflictModal } from "./merge-modal";
 import { generateReport, reportExists, ReportKind } from "./report";
 import { GoogleCache } from "./cache";
@@ -26,6 +26,8 @@ interface LifeOSSettings {
   syncIntervalMinutes: number;
   deviceName: string;
   lastSyncedCommit: string;  // 上次成功同步的远端 HEAD（基准）
+  /** 上次本地同步时间（ISO），用于远端提交时间的保护判断 */
+  lastSyncedAt: string;
   /** 任务四象限映射：taskId -> "1" | "2" | "3" | "4" | "inbox" */
   taskQuadrants: Record<string, string>;
 }
@@ -44,6 +46,7 @@ const DEFAULT_SETTINGS: LifeOSSettings = {
   syncIntervalMinutes: 30,
   deviceName: "Linux",
   lastSyncedCommit: "",
+  lastSyncedAt: "",
   taskQuadrants: {},
 };
 
@@ -102,8 +105,18 @@ export default class LifeOSPlugin extends Plugin {
     });
     this.addCommand({
       id: "sync-now",
-      name: "同步：立即推送到 GitHub",
+      name: "同步：双向合并（默认）",
       callback: () => this.doSync(),
+    });
+    this.addCommand({
+      id: "sync-push-only",
+      name: "同步：只推送本地到 GitHub",
+      callback: () => this.doSync("push-only"),
+    });
+    this.addCommand({
+      id: "sync-pull-only",
+      name: "同步：只拉取 GitHub 到本地",
+      callback: () => this.doSync("pull-only"),
     });
     // 复盘模块暂时下线（页签已移除）；恢复时重新启用以下命令与定时任务
     // gen-report-week / gen-report-month / gen-report-year
@@ -237,8 +250,13 @@ export default class LifeOSPlugin extends Plugin {
     this.planner = new SyncPlanner(this.gh, this.tracker);
   }
 
-  /** 同步入口：先拉计划，有冲突弹合并窗口，无冲突直接推送 */
-  async doSync(): Promise<string | null> {
+  /**
+   * 同步入口。mode:
+   * - two-way 双向合并后推送（默认）
+   * - push-only 只推本地改动到远端，不拉远端变更
+   * - pull-only 只拉远端改动到本地，不推任何东西
+   */
+  async doSync(mode: SyncMode = "two-way"): Promise<string | null> {
     if (this.syncing) throw new Error("正在同步中，请稍候");
     if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
 
@@ -250,7 +268,21 @@ export default class LifeOSPlugin extends Plugin {
 
     this.syncing = true;
     try {
-      const plan = await this.planner.plan(this.settings.lastSyncedCommit || null);
+      const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, mode);
+
+      // 保护：远端提交时间晚于本地上次同步时间，提示可能被其他设备更新
+      if (plan.remoteCommittedAt && this.settings.lastSyncedAt) {
+        const remoteT = Date.parse(plan.remoteCommittedAt);
+        const localT = Date.parse(this.settings.lastSyncedAt);
+        if (Number.isFinite(remoteT) && Number.isFinite(localT) && remoteT > localT + 2000) {
+          const when = new Date(remoteT).toLocaleString("zh-CN");
+          const proceed = window.confirm(
+            `远端分支有比本机更新的提交（${when}，${plan.remoteHead.slice(0, 7)}）。\n\n` +
+            `这可能来自其他设备。继续会基于最新远端计算；若选择“只推送”，本地仍可能覆盖远端同名文件。\n\n继续？`,
+          );
+          if (!proceed) return null;
+        }
+      }
 
       // 首次同步且本地文件少于远端 → 警告，避免误覆盖
       if (plan.firstSync && plan.upload.length > 0 && plan.remoteHead) {
@@ -261,12 +293,47 @@ export default class LifeOSPlugin extends Plugin {
         if (!proceed) return null;
       }
 
+      // 单向模式：只保留该方向的操作
+      if (mode === "push-only") {
+        // 只推本地：忽略远端变更拉取与本地移除，冲突交给用户决定用本地覆盖
+        plan.pull = [];
+        plan.localRemove = [];
+        if (plan.conflicts.length) {
+          // 冲突默认采用本地，仍走确认后推送
+          for (const c of plan.conflicts) {
+            const text = c.localContent;
+            if (text === null) {
+              plan.remoteRemove.push(c.path);
+            } else {
+              plan.upload.push({ path: c.path, content: Buffer.from(text, "utf-8") });
+            }
+          }
+          plan.conflicts = [];
+        }
+      } else if (mode === "pull-only") {
+        // 只拉远端：忽略本地上传与远端删除
+        plan.upload = [];
+        plan.remoteRemove = [];
+        if (plan.conflicts.length) {
+          // 冲突默认采用远端
+          for (const c of plan.conflicts) {
+            const text = c.remoteContent;
+            if (text === null) {
+              plan.localRemove.push(c.path);
+            } else {
+              plan.pull.push({ path: c.path, remoteSha: await this.remoteShaFor(c.path, plan.remoteHead) });
+            }
+          }
+          plan.conflicts = [];
+        }
+      }
+
       if (plan.conflicts.length > 0) {
         this.pendingConflicts = plan.conflicts;
         this.openMergeModal();
         return null;
       }
-      return await this.pushPlan(plan);
+      return await this.pushPlan(plan, mode === "pull-only");
     } catch (e: any) {
       await this.audit("sync", "同步", "", e.message, false).catch(() => {});
       throw e;
@@ -274,6 +341,12 @@ export default class LifeOSPlugin extends Plugin {
       this.syncing = false;
       this.refreshViews();
     }
+  }
+
+  /** 按 commit 查询单个路径的远端 blob sha（pull-only 冲突解析用） */
+  private async remoteShaFor(path: string, commitSha: string): Promise<string> {
+    const snap = await this.gh.getSnapshot(commitSha);
+    return snap.files.get(path)?.sha ?? "";
   }
 
   /** 合并窗口回调：用户处理完冲突后，应用决策并推送 */
@@ -313,8 +386,17 @@ export default class LifeOSPlugin extends Plugin {
     localRemove: string[];
     remoteRemove: string[];
     remoteHead: string;
-  }): Promise<string | null> {
+  }, pullOnly = false): Promise<string | null> {
     const { vault, fileManager } = this.app;
+    void fileManager;
+
+    // pull-only 不做任何写入远端，直接以远端 HEAD 为基准
+    if (pullOnly) {
+      this.settings.lastSyncedCommit = plan.remoteHead;
+      this.settings.lastSyncedAt = new Date().toISOString();
+      await this.saveSettings();
+      return null;
+    }
 
     // 1. 把远端改动写到本地（走 vault API，保持索引一致）
     for (const { path, remoteSha } of plan.pull) {
@@ -332,6 +414,7 @@ export default class LifeOSPlugin extends Plugin {
     const pushDeletes = [...new Set(plan.remoteRemove)];
     if (!pushFiles.length && !pushDeletes.length) {
       this.settings.lastSyncedCommit = plan.remoteHead;
+      this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
       return null;
     }
@@ -348,6 +431,7 @@ export default class LifeOSPlugin extends Plugin {
     try {
       const result = await this.gh.pushCommit(pushFiles, pushDeletes, msg, plan.remoteHead);
       this.settings.lastSyncedCommit = result.commitSha;
+      this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
       await this.audit("sync", `推送 ${pushFiles.length} 个文件、删除 ${pushDeletes.length} 个`, result.commitSha, "GitHub API 返回 commit sha", true);
       return result.commitSha;
@@ -450,6 +534,7 @@ export default class LifeOSPlugin extends Plugin {
       // 由于新 commit 的 parent 就是 remote.commitSha，本身就是 fast-forward，无需再 force
       // 但用户语义是"覆盖"：新提交树 = 本地完整树，已经达成覆盖目的
       this.settings.lastSyncedCommit = result.commitSha;
+      this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
       await this.audit("force-overwrite", `强制覆盖，备份 ${backup}`, result.commitSha, "GitHub API", true);
       new Notice(`覆盖完成，远端已指向本地内容（备份分支：${backup}）`);

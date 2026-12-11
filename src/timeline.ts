@@ -349,24 +349,31 @@ export class TimelineView extends ItemView {
         status.createEl("span", { cls: "lifeos-git-ahead", text: `远端 ${remote.branchSha.slice(0, 7)}` });
       }
 
-      const actions = container.createDiv({ cls: "lifeos-git-actions" });
-      const syncBtn = actions.createEl("button", { text: "同步到 GitHub", cls: "lifeos-btn" });
-      syncBtn.disabled = this.plugin.syncing;
-      syncBtn.addEventListener("click", async () => {
-        syncBtn.disabled = true;
-        syncBtn.textContent = "同步中…";
+      const actions = container.createDiv({ cls: "lifeos-git-actions lifeos-git-actions-modes" });
+      const runSync = async (btn: HTMLButtonElement, mode: "two-way" | "push-only" | "pull-only", original: string) => {
+        btn.disabled = true;
+        btn.textContent = "处理中…";
         try {
-          const sha = await this.plugin.doSync();
+          const sha = await this.plugin.doSync(mode);
           if (this.plugin.pendingConflicts.length) {
             new Notice(`有 ${this.plugin.pendingConflicts.length} 个冲突待解决`);
           } else {
-            new Notice(sha ? `同步成功 ${sha.slice(0, 7)}` : "已同步");
+            new Notice(sha ? `${original}成功 ${sha.slice(0, 7)}` : `${original}完成`, 5000);
           }
         } catch (e: any) {
-          new Notice(`同步失败：${e.message}`);
+          new Notice(`${original}失败：${e.message}`);
         }
         void this.render();
-      });
+      };
+      const syncBtn = actions.createEl("button", { text: "双向同步", cls: "lifeos-btn" });
+      syncBtn.disabled = this.plugin.syncing;
+      syncBtn.addEventListener("click", () => runSync(syncBtn, "two-way", "双向同步"));
+      const pushBtn = actions.createEl("button", { text: "只推送", cls: "lifeos-btn" });
+      pushBtn.disabled = this.plugin.syncing;
+      pushBtn.addEventListener("click", () => runSync(pushBtn, "push-only", "只推送"));
+      const pullBtn = actions.createEl("button", { text: "只拉取", cls: "lifeos-btn" });
+      pullBtn.disabled = this.plugin.syncing;
+      pullBtn.addEventListener("click", () => runSync(pullBtn, "pull-only", "只拉取"));
       if (this.plugin.pendingConflicts.length) {
         const resolveBtn = actions.createEl("button", {
           text: `解决冲突（${this.plugin.pendingConflicts.length}）`,

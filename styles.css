@@ -1372,3 +1372,13 @@
   .lifeos-tl-weekcol { flex-basis: 120px; }
   .lifeos-qcard-title { font-size: 0.86em; }
 }
+
+/* 同步按钮组：窄屏自动换行、触屏友好 */
+.lifeos-git-actions-modes {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lifeos-git-actions-modes .lifeos-btn {
+  flex: 1 1 auto;
+  min-width: 84px;
+}

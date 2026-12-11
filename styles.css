@@ -1517,3 +1517,27 @@
   .lifeos-stat-label { font-size: .72em; }
   .lifeos-stat-foot { font-size: .66em; }
 }
+
+/* 四象限卡片：简介与局部反馈 */
+.lifeos-qcard-body { display: flex; flex-direction: column; gap: 2px; }
+.lifeos-qcard-note {
+  font-size: .75em;
+  color: var(--text-muted);
+  line-height: 1.5;
+  border-radius: 5px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  cursor: text;
+  word-break: break-word;
+}
+.lifeos-qcard-note.is-empty { color: var(--text-faint); font-style: italic; }
+.lifeos-qcard-note:hover { background: var(--background-modifier-hover); }
+.lifeos-qcard-note.is-editing {
+  outline: 1px solid var(--interactive-accent);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  cursor: text;
+}
+.lifeos-qcard.is-updated { animation: lifeos-qcard-flash .6s ease; }
+@keyframes lifeos-qcard-flash { 0% { background: var(--interactive-accent); } 100% { background: var(--background-primary); } }
+.lifeos-qcard.is-done-out { opacity: 0; transform: translateX(12px); transition: opacity .25s, transform .25s; }

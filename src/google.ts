@@ -125,6 +125,7 @@ export interface CalendarEvent {
   end: Date;
   allDay: boolean;
   location?: string;
+  notes?: string;
   htmlLink?: string;
   /** 所属日历 ID（多日历聚合时区分用） */
   calendarId?: string;
@@ -432,6 +433,61 @@ export class GoogleTasks {
     }));
     this.cache?.setTasks(listId, items);
     return items;
+  }
+
+  /** 把带截止时间(due)的待办映射为日历事件，便于在时间视图中一起展示 */
+  async dueEvents(start: Date, end: Date, force = false): Promise<CalendarEvent[]> {
+    const lists = await this.listTaskLists();
+    const out: CalendarEvent[] = [];
+    for (const list of lists) {
+      const tasks = await this.openTasks(list.id, force);
+      for (const t of tasks) {
+        if (!t.due) continue;
+        // Google Tasks due 只有日期语义，取 YYYY-MM-DD 按本地零点解析
+        const m = t.due.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) continue;
+        const day = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        const next = new Date(day); next.setDate(next.getDate() + 1);
+        if (day < end && next > start) {
+          out.push({
+            id: `task-${list.id}-${t.id}`,
+            title: `☑ ${t.title}`,
+            start: day,
+            end: next,
+            allDay: true,
+            notes: t.notes,
+            calendarId: `task:${list.id}`,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** 更新任务字段（标题、备注、截止时间）；due 传 ISO 日期时间，null 清除 */
+  async updateTask(
+    listId: string,
+    taskId: string,
+    patch: { title?: string; notes?: string | null; due?: string | null },
+  ): Promise<void> {
+    const token = await this.auth.getAccessToken();
+    const original = await this.api(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+    );
+    const body: any = { ...original };
+    if (patch.title !== undefined) body.title = patch.title;
+    if (patch.notes !== undefined) body.notes = patch.notes ?? "";
+    if (patch.due !== undefined) body.due = patch.due ?? undefined;
+    const res = await httpJson(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) throw new Error(`更新任务失败: ${res.status}`);
+    this.cache?.invalidateTasks(listId);
   }
 
   async completeTask(listId: string, taskId: string): Promise<void> {

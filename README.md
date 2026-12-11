@@ -26,6 +26,13 @@
 - Google 功能需要桌面环境中的 OAuth 授权流程（移动端不支持授权，见下方移动端说明）。
 - GitHub 同步需要 fine-grained Personal Access Token，授予目标仓库 **Contents: Read and write** 权限。
 
+### Google 数据与离线修改
+
+- 桌面端授权 Google 后，日历与待办会定期（默认 60 分钟，可在设置中调整）写入 vault 的 `.lifeos/google-cache.json`，并随 GitHub 同步到移动端；手机端只读展示。
+- 在手机端编辑任务简介、完成任务时，改动先写入 `.lifeos/google-mutations.json`（同样随 GitHub 同步），不会丢；桌面端启动或下次刷新快照时会自动回写 Google。设置页「数据快照 → 待修改队列」可手动触发回写。
+- 带截止时间的 Google Tasks 会作为全天事件进入时间视图与概览时间轴；不设时间的任务仍只在待办里显示。
+- 四象限卡片点击简介即可编辑，桌面端直写 Google；所有修改先本地记录，网络不可用时排队，恢复后自动补写。
+
 ### 通过 BRAT 安装（手机/桌面均可）
 
 1. 在 Obsidian 的社区插件市场安装并启用 **BRAT**（Beta Reviewers Auto-update Tool）。

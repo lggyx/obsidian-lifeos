@@ -317,6 +317,46 @@ export class LifeOSSettingTab extends PluginSettingTab {
             if (desc) desc.textContent = `${v} 分钟`;
           }),
       );
+
+    // Google 数据快照（GitHub 持久化 → 移动端只读）
+    const snapshotSection = this.subsection(section, "数据快照", "Google 数据写入 vault，随 GitHub 同步给移动端");
+    new Setting(snapshotSection)
+      .setName("快照刷新间隔")
+      .setDesc(`${this.plugin.settings.googleSnapshotIntervalMinutes} 分钟；桌面端从 Google 拉取并写入 .lifeos/google-cache.json`)
+      .addSlider((s) =>
+        s
+          .setLimits(15, 240, 15)
+          .setValue(this.plugin.settings.googleSnapshotIntervalMinutes)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.googleSnapshotIntervalMinutes = v;
+            await this.plugin.saveSettings();
+            this.plugin.startSnapshotTimer();
+          }),
+      );
+    new Setting(snapshotSection)
+      .setName("快照后自动同步 GitHub")
+      .setDesc("刷新快照后自动只推送本地到 GitHub，把最新数据同步给移动端")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.snapshotAutoSync).onChange(async (v) => {
+          this.plugin.settings.snapshotAutoSync = v;
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(snapshotSection)
+      .setName("待修改队列")
+      .setDesc(`待回写 Google 的修改 ${this.plugin.getPendingMutationCount()} 项，随 GitHub 同步；桌面端启动或刷新快照时自动应用`)
+      .addButton((btn) =>
+        btn.setButtonText("立即应用").onClick(async () => {
+          try {
+            const n = await this.plugin.flushPendingMutations();
+            new Notice(n ? `已回写 ${n} 项修改到 Google` : "队列为空或桌面未授权");
+            this.display();
+          } catch (e: any) {
+            new Notice(`应用失败：${e.message}`);
+          }
+        }),
+      );
   }
 
   private renderDanger(container: HTMLElement) {

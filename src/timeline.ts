@@ -239,6 +239,13 @@ export class TimelineView extends ItemView {
     container.createEl("div", { cls: "lifeos-placeholder", text: "加载中…" });
     try {
       const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds, this.forceNext);
+      const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1);
+      try {
+        const dues = await this.plugin.tasks.dueEvents(dayStart, dayEnd, this.forceNext);
+        events.push(...dues);
+        events.sort((a, b) => a.start.getTime() - b.start.getTime());
+      } catch { /* 待办不可用时不影响日程 */ }
       container.empty();
       const totalMin = events.reduce((s, e) => s + Math.max(0, (e.end.getTime() - e.start.getTime()) / 60000), 0);
       statEl.setText(String(events.length));
@@ -712,18 +719,49 @@ export class TimelineView extends ItemView {
     check.title = "标记完成";
     check.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!this.plugin.canWriteGoogle()) {
-        new Notice("移动端只读，请在桌面端完成该任务");
-        return;
-      }
       void this.completeTask(t.id);
     });
     card.appendChild(check);
 
     const body = document.createElement("div");
     body.className = "lifeos-qcard-body";
-    const title = body.createDiv({ cls: "lifeos-qcard-title", text: t.title });
-    if (t.due) body.createDiv({ cls: "lifeos-qcard-due", text: t.due.slice(0, 10) });
+    body.createDiv({ cls: "lifeos-qcard-title", text: t.title });
+    if (t.due) body.createDiv({ cls: "lifeos-qcard-due", text: `⏰ ${t.due.slice(0, 10)}` });
+
+    // 简介/备注：点击直接编辑，失焦或 Ctrl+Enter 保存
+    const note = body.createDiv({
+      cls: "lifeos-qcard-note" + (t.notes ? "" : " is-empty"),
+      text: t.notes || "＋ 添加简介…",
+    });
+    note.addEventListener("click", (e) => {
+      e.stopPropagation();
+      card.draggable = false;
+      note.contentEditable = "true";
+      note.addClass("is-editing");
+      if (!t.notes) note.setText("");
+      note.focus();
+      let done = false;
+      const finish = async (save: boolean) => {
+        if (done) return;
+        done = true;
+        note.contentEditable = "false";
+        note.removeClass("is-editing");
+        card.draggable = true;
+        const text = (note.textContent ?? "").trim();
+        if (save && text !== (t.notes ?? "")) {
+          await this.plugin.queueTaskMutation("update", this.taskListId ?? "", t.id, { notes: text });
+          t.notes = text;
+        }
+        note.setText(text || "＋ 添加简介…");
+        note.toggleClass("is-empty", !text);
+      };
+      note.addEventListener("blur", () => void finish(true), { once: true });
+      note.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); (ev.target as HTMLElement).blur(); }
+        if (ev.key === "Escape") { ev.preventDefault(); note.setText(t.notes ?? ""); void finish(false); }
+      });
+    });
     card.appendChild(body);
 
     card.addEventListener("click", () => {
@@ -740,24 +778,41 @@ export class TimelineView extends ItemView {
     return card;
   }
 
+  /** 局部更新象限卡片：不重绘整页 */
+  private refreshQuadCard(id: string) {
+    for (const card of this.contentEl.querySelectorAll<HTMLElement>(`.lifeos-qcard[data-id="${CSS.escape(id)}"]`)) {
+      card.addClass("is-updated");
+      window.setTimeout(() => card.removeClass("is-updated"), 600);
+    }
+  }
+
   private async moveTask(id: string, zone: string) {
     this.plugin.settings.taskQuadrants[id] = zone;
     await this.plugin.saveSettings();
     this.selectedTaskId = id;
-    await this.render();
+    // 局部：卡片的 quadrant 分类变化需要重排，只重建象限容器
+    const holder = this.contentEl.querySelector(".lifeos-quad-layout");
+    if (holder) {
+      const placeholder = holder.createDiv({ cls: "lifeos-placeholder", text: "归类已保存，刷新后生效" });
+      window.setTimeout(() => placeholder.remove(), 1600);
+    }
+    this.refreshQuadCard(id);
   }
 
   private async completeTask(id: string) {
     if (!this.taskListId) return;
     try {
-      await this.plugin.tasks.completeTask(this.taskListId, id);
+      await this.plugin.queueTaskMutation("complete", this.taskListId, id);
       delete this.plugin.settings.taskQuadrants[id];
       await this.plugin.saveSettings();
       if (this.selectedTaskId === id) this.selectedTaskId = null;
-      new Notice("已完成");
-      await this.render();
+      // 局部：让卡片淡出移除，不重绘整页
+      for (const card of this.contentEl.querySelectorAll<HTMLElement>(`.lifeos-qcard[data-id="${CSS.escape(id)}"]`)) {
+        card.addClass("is-done-out");
+        window.setTimeout(() => card.remove(), 260);
+      }
     } catch (e: any) {
-      new Notice(`完成失败：${e.message}`);
+      new Notice(`操作失败：${e.message}`);
     }
   }
 
@@ -806,6 +861,11 @@ export class TimelineView extends ItemView {
         2500,
         this.forceNext,
       );
+      // 把带 due 时间的待办也作为全天事件合并进来
+      try {
+        const dueEvents = await this.plugin.tasks.dueEvents(range.start, range.end, this.forceNext);
+        this.events = [...this.events, ...dueEvents].sort((a, b) => a.start.getTime() - b.start.getTime());
+      } catch { /* 待办不可用时不影响日历渲染 */ }
     } catch (e: any) {
       wrap.empty();
       wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });

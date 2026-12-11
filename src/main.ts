@@ -17,6 +17,10 @@ interface LifeOSSettings {
   calendarIds: string[];
   taskListId: string;
   refreshIntervalMinutes: number;
+  /** Google 数据→本地快照→GitHub 的周期（分钟） */
+  googleSnapshotIntervalMinutes: number;
+  /** 刷新快照后是否自动同步到 GitHub */
+  snapshotAutoSync: boolean;
   // GitHub 同步
   ghToken: string;
   ghOwner: string;
@@ -41,6 +45,8 @@ const DEFAULT_SETTINGS: LifeOSSettings = {
   calendarIds: ["primary"],
   taskListId: "",
   refreshIntervalMinutes: 15,
+  googleSnapshotIntervalMinutes: 60,
+  snapshotAutoSync: true,
   ghToken: "",
   ghOwner: "lggyx",
   ghRepo: "life-os",
@@ -66,6 +72,7 @@ export default class LifeOSPlugin extends Plugin {
   syncing = false;
 
   private refreshTimer: number | null = null;
+  private snapshotTimer: number | null = null;
   private syncTimer: number | null = null;
   /** 本轮待解决的冲突（供“继续解决”按钮使用） */
   pendingConflicts: ConflictItem[] = [];
@@ -75,6 +82,7 @@ export default class LifeOSPlugin extends Plugin {
 
     this.cache = new GoogleCache(this);
     await this.cache.init();
+    await this.loadPendingMutations();
 
     this.auth = new GoogleAuth(
       () => this.settings.clientId,
@@ -130,8 +138,9 @@ export default class LifeOSPlugin extends Plugin {
       this.activateTimelineOnce();
       this.restartRefreshTimer();
       this.restartSyncTimer();
-      // 桌面端启动后刷新移动端只读快照
-      window.setTimeout(() => void this.refreshMobileSnapshot(), 5000);
+      this.startSnapshotTimer();
+      // 桌面端启动后应用移动端修改队列，并刷新只读快照
+      window.setTimeout(() => void this.flushPendingMutations().then(() => this.refreshMobileSnapshot()), 5000);
       // this.startReportScheduler(); —— 复盘模块暂停，恢复页签后再启用
     });
   }
@@ -153,6 +162,7 @@ export default class LifeOSPlugin extends Plugin {
   onunload() {
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_LIFEOS);
     if (this.refreshTimer) window.clearInterval(this.refreshTimer);
+    if (this.snapshotTimer) window.clearInterval(this.snapshotTimer);
     if (this.syncTimer) window.clearInterval(this.syncTimer);
     if (this.reportTimer) window.clearTimeout(this.reportTimer);
     if (this.reportTick) window.clearInterval(this.reportTick);
@@ -214,9 +224,95 @@ export default class LifeOSPlugin extends Plugin {
     return this.auth.isAuthorized() || (Platform.isMobileApp && this.cache.hasMobileData());
   }
 
-  /** Google 写操作是否可用（移动端只读） */
+  /** Google 写操作是否可用（桌面授权即可写；移动端以队列方式回写） */
   canWriteGoogle(): boolean {
     return Platform.isDesktopApp && this.auth.isAuthorized();
+  }
+
+  /** ===== 待办修改队列：本地先改→持久化→桌面回写 Google ===== */
+  private pendingMutations: Array<{
+    id: string;
+    op: "update" | "complete";
+    listId: string;
+    taskId: string;
+    patch?: { title?: string; notes?: string | null; due?: string | null };
+    createdAt: string;
+  }> = [];
+
+  async loadPendingMutations(): Promise<void> {
+    try {
+      const p = ".lifeos/google-mutations.json";
+      if (await this.app.vault.adapter.exists(p)) {
+        const data = JSON.parse(await this.app.vault.adapter.read(p));
+        if (Array.isArray(data)) this.pendingMutations = data;
+      }
+    } catch { /* 无队列文件 */ }
+  }
+
+  private async savePendingMutations(): Promise<void> {
+    try {
+      if (!(await this.app.vault.adapter.exists(".lifeos"))) {
+        await this.app.vault.adapter.mkdir(".lifeos");
+      }
+      await this.app.vault.adapter.write(".lifeos/google-mutations.json", JSON.stringify(this.pendingMutations, null, 2));
+    } catch (e) {
+      console.error("[lifeos] 修改队列写入失败", e);
+    }
+  }
+
+  getPendingMutationCount(): number { return this.pendingMutations.length; }
+
+  /** 记录一次任务修改：桌面直接执行并写快照；移动端入队，等桌面同步后应用 */
+  async queueTaskMutation(
+    op: "update" | "complete",
+    listId: string,
+    taskId: string,
+    patch?: { title?: string; notes?: string | null; due?: string | null },
+  ): Promise<void> {
+    if (this.canWriteGoogle()) {
+      let wrote = false;
+      try {
+        if (op === "complete") await this.tasks.completeTask(listId, taskId);
+        else if (patch) await this.tasks.updateTask(listId, taskId, patch);
+        wrote = true;
+        new Notice("已同步到 Google Tasks");
+      } catch (e: any) {
+        new Notice(`Google 更新失败，已转为本地队列：${e.message}`);
+      }
+      if (wrote) {
+        // 快照刷新单独处理，失败不影响“已直写成功”的判定
+        try { await this.refreshMobileSnapshot(); } catch { /* 下轮定时重试 */ }
+        return;
+      }
+    }
+    // 入队并持久化（随 GitHub 同步到桌面）
+    this.pendingMutations.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      op, listId, taskId, patch,
+      createdAt: new Date().toISOString(),
+    });
+    await this.savePendingMutations();
+    new Notice("改动已记录，桌面端同步后将回写 Google");
+  }
+
+  /** 桌面端应用队列中的修改，成功后清空 */
+  async flushPendingMutations(): Promise<number> {
+    if (!this.canWriteGoogle() || !this.pendingMutations.length) return 0;
+    let ok = 0;
+    for (const item of [...this.pendingMutations]) {
+      try {
+        if (item.op === "complete") await this.tasks.completeTask(item.listId, item.taskId);
+        else if (item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
+        this.pendingMutations = this.pendingMutations.filter((m) => m.id !== item.id);
+        ok++;
+      } catch { /* 失败保留在队列中，下次重试 */ }
+    }
+    if (ok) {
+      await this.savePendingMutations();
+      await this.refreshMobileSnapshot();
+      new Notice(`已回写 ${ok} 项修改到 Google`);
+    }
+    return ok;
   }
 
   /**
@@ -600,6 +696,20 @@ export default class LifeOSPlugin extends Plugin {
       // 定时刷新要真正拉新数据，绕过 5 分钟缓存
       void (leaf.view as TimelineView).refresh({ force: true });
     }
+  }
+
+  /** 定期把 Google 数据刷新到 vault 快照；桌面可选择随后自动同步到 GitHub */
+  startSnapshotTimer() {
+    if (this.snapshotTimer) window.clearInterval(this.snapshotTimer);
+    if (!Platform.isDesktopApp || !this.auth.isAuthorized()) return;
+    this.snapshotTimer = window.setInterval(async () => {
+      await this.flushPendingMutations();
+      await this.refreshMobileSnapshot();
+      if (this.settings.snapshotAutoSync && this.settings.ghToken) {
+        try { await this.doSync("push-only"); } catch (e) { console.error("[lifeos] 快照同步失败", e); }
+      }
+      this.refreshViews();
+    }, Math.max(15, this.settings.googleSnapshotIntervalMinutes) * 60 * 1000);
   }
 
   restartRefreshTimer() {

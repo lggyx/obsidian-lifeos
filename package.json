@@ -1,0 +1,21 @@
+{
+  "name": "obsidian-lifeos",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs production",
+    "deploy": "npm run build && cp main.js manifest.json styles.css /home/lggyx/文档/life-os/.obsidian/plugins/lifeos/ && obsidian vault=life-os plugin:reload id=lifeos"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

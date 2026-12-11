@@ -1,0 +1,270 @@
+import { Notice } from "obsidian";
+
+// 默认 token 存储 key（localStorage，不写入 vault）
+const TOKEN_KEY = "lifeos.google.token";
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  start: Date;
+  end: Date;
+  allDay: boolean;
+  location?: string;
+  htmlLink?: string;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  due?: string;
+  notes?: string;
+  completed: boolean;
+}
+
+interface StoredToken {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // epoch ms
+  scope: string;
+}
+
+const SCOPES = [
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/tasks",
+];
+
+export class GoogleAuth {
+  constructor(
+    private getClientId: () => string,
+    private getClientSecret: () => string,
+  ) {}
+
+  isAuthorized(): boolean {
+    return !!this.load()?.refreshToken;
+  }
+
+  clear() {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+
+  /** 启动 OAuth 流程：打开浏览器 → 本地回调拿 code → 换 token */
+  async authorize(): Promise<void> {
+    const clientId = this.getClientId();
+    const clientSecret = this.getClientSecret();
+    if (!clientId || !clientSecret) {
+      new Notice("请先在设置页填入 Google Client ID 和 Secret");
+      throw new Error("missing client credentials");
+    }
+
+    // 起本地 HTTP 回调
+    const http = await import("http");
+    const server = http.createServer();
+    const port = await new Promise<number>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address();
+        if (addr && typeof addr === "object") resolve(addr.port);
+      });
+    });
+
+    const redirectUri = `http://127.0.0.1:${port}`;
+    const authUrl =
+      `https://accounts.google.com/o/oauth2/v2/auth?` +
+      `client_id=${encodeURIComponent(clientId)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+      `&response_type=code` +
+      `&scope=${encodeURIComponent(SCOPES.join(" "))}` +
+      `&access_type=offline&prompt=consent`;
+
+    const code = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        server.close();
+        reject(new Error("OAuth 超时（120 秒未完成授权）"));
+      }, 120_000);
+
+      server.on("request", (req, res) => {
+        const url = new URL(req.url ?? "/", redirectUri);
+        const code = url.searchParams.get("code");
+        if (code) {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end("<h2>授权成功，可以关闭此页面</h2>");
+          clearTimeout(timeout);
+          server.close();
+          resolve(code);
+        } else {
+          res.writeHead(400);
+          res.end();
+        }
+      });
+
+      // 打开浏览器
+      const { shell } = require("electron");
+      shell.openExternal(authUrl);
+    });
+
+    // code → token
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code",
+      }),
+    });
+    const data = await tokenRes.json();
+    if (!tokenRes.ok) {
+      throw new Error(`换取 token 失败: ${data.error_description ?? data.error}`);
+    }
+    this.save({
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: Date.now() + data.expires_in * 1000,
+      scope: data.scope,
+    });
+  }
+
+  async getAccessToken(): Promise<string> {
+    const token = this.load();
+    if (!token) throw new Error("未授权 Google，请先授权");
+
+    if (token.expiresAt - Date.now() > 60_000) {
+      return token.accessToken;
+    }
+    // 刷新
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: this.getClientId(),
+        client_secret: this.getClientSecret(),
+        refresh_token: token.refreshToken,
+        grant_type: "refresh_token",
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      this.clear();
+      throw new Error(`刷新 token 失败，请重新授权: ${data.error}`);
+    }
+    token.accessToken = data.access_token;
+    token.expiresAt = Date.now() + data.expires_in * 1000;
+    this.save(token);
+    return token.accessToken;
+  }
+
+  private load(): StoredToken | null {
+    try {
+      const raw = localStorage.getItem(TOKEN_KEY);
+      return raw ? (JSON.parse(raw) as StoredToken) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private save(token: StoredToken) {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+  }
+}
+
+export class GoogleCalendar {
+  constructor(private auth: GoogleAuth) {}
+
+  async listCalendars(): Promise<Array<{ id: string; summary: string }>> {
+    const data = await this.api("https://www.googleapis.com/calendar/v3/users/me/calendarList");
+    return (data.items ?? []).map((c: any) => ({ id: c.id, summary: c.summary }));
+  }
+
+  async todayEvents(calendarIds: string[]): Promise<CalendarEvent[]> {
+    if (!calendarIds.length) calendarIds = ["primary"];
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date();
+    end.setHours(23, 59, 59, 999);
+
+    const all: CalendarEvent[] = [];
+    for (const id of calendarIds) {
+      const params = new URLSearchParams({
+        timeMin: start.toISOString(),
+        timeMax: end.toISOString(),
+        singleEvents: "true",
+        orderBy: "startTime",
+        maxResults: "50",
+      });
+      const data = await this.api(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${params}`,
+      );
+      for (const ev of data.items ?? []) {
+        all.push({
+          id: ev.id,
+          title: ev.summary ?? "(无标题)",
+          start: new Date(ev.start.dateTime ?? ev.start.date),
+          end: new Date(ev.end.dateTime ?? ev.end.date),
+          allDay: !ev.start.dateTime,
+          location: ev.location,
+          htmlLink: ev.htmlLink,
+        });
+      }
+    }
+    return all.sort((a, b) => a.start.getTime() - b.start.getTime());
+  }
+
+  private async api(url: string): Promise<any> {
+    const token = await this.auth.getAccessToken();
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message ?? `API ${res.status}`);
+    return data;
+  }
+}
+
+export class GoogleTasks {
+  constructor(private auth: GoogleAuth) {}
+
+  async listTaskLists(): Promise<Array<{ id: string; title: string }>> {
+    const data = await this.api("https://tasks.googleapis.com/tasks/v1/users/@me/lists");
+    return (data.items ?? []).map((l: any) => ({ id: l.id, title: l.title }));
+  }
+
+  async openTasks(listId: string): Promise<TaskItem[]> {
+    const data = await this.api(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks?showCompleted=false&showHidden=false&maxResults=50`,
+    );
+    return (data.items ?? []).map((t: any) => ({
+      id: t.id,
+      title: t.title ?? "(无标题)",
+      due: t.due,
+      notes: t.notes,
+      completed: t.status === "completed",
+    }));
+  }
+
+  async completeTask(listId: string, taskId: string): Promise<void> {
+    const token = await this.auth.getAccessToken();
+    // 先取原任务（需要保留 title 等字段）
+    const original = await this.api(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+    );
+    const res = await fetch(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...original, status: "completed" }),
+      },
+    );
+    if (!res.ok) throw new Error(`完成任务失败: ${res.status}`);
+  }
+
+  private async api(url: string): Promise<any> {
+    const token = await this.auth.getAccessToken();
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message ?? `API ${res.status}`);
+    return data;
+  }
+}

@@ -1,0 +1,224 @@
+/* LifeOS 面板样式 */
+
+.lifeos-git-status {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.lifeos-git-dirty {
+  color: var(--text-warning, #e0a458);
+}
+.lifeos-git-clean {
+  color: var(--text-success, #7fb069);
+}
+.lifeos-git-ahead {
+  color: var(--text-accent);
+}
+.lifeos-git-behind {
+  color: var(--text-error, #d64545);
+}
+.lifeos-git-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.lifeos-btn {
+  padding: 3px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--interactive-normal);
+  cursor: pointer;
+  font-size: 0.85em;
+}
+.lifeos-btn:hover:not(:disabled) {
+  background: var(--interactive-hover);
+}
+.lifeos-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.lifeos-git-last {
+  font-size: 0.75em;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.lifeos-action {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 1.1em;
+}
+.lifeos-action:hover {
+  color: var(--interactive-accent);
+}
+
+.lifeos-event {
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--background-modifier-border);
+}
+.lifeos-event:last-child {
+  border-bottom: none;
+}
+.lifeos-event-time {
+  display: inline-block;
+  min-width: 42px;
+  color: var(--text-accent);
+  font-variant-numeric: tabular-nums;
+}
+.lifeos-event-title:hover {
+  color: var(--interactive-accent);
+}
+.lifeos-event-loc {
+  font-size: 0.8em;
+  color: var(--text-faint);
+  margin-left: 42px;
+}
+
+.lifeos-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.lifeos-task input[type="checkbox"] {
+  margin: 0;
+}
+.lifeos-task-title {
+  flex: 1;
+}
+.lifeos-task-due {
+  font-size: 0.75em;
+  color: var(--text-faint);
+}
+
+
+.lifeos-dashboard {
+  padding: 12px !important;
+  font-size: 14px;
+}
+
+.lifeos-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.lifeos-header h2 {
+  margin: 0;
+  font-size: 1.3em;
+}
+
+.lifeos-date {
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+.lifeos-section {
+  margin-bottom: 14px;
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.lifeos-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.lifeos-section-header h3 {
+  margin: 0;
+  font-size: 1em;
+}
+
+.lifeos-src {
+  color: var(--text-faint);
+  font-size: 0.75em;
+}
+
+.lifeos-body {
+  font-size: 0.9em;
+}
+
+.lifeos-placeholder {
+  color: var(--text-faint);
+  font-style: italic;
+  padding: 4px 0;
+}
+
+/* 今日聚焦 */
+.lifeos-focus-item {
+  margin: 4px 0;
+}
+
+.lifeos-focus-item input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed var(--background-modifier-border);
+  padding: 4px 2px;
+}
+
+.lifeos-focus-item input:focus {
+  border-bottom-color: var(--interactive-accent);
+  outline: none;
+}
+
+/* 快速入口网格 */
+.lifeos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.lifeos-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.lifeos-entry:hover {
+  background: var(--background-modifier-hover);
+}
+
+.lifeos-entry-icon {
+  font-size: 1.2em;
+}
+
+.lifeos-entry-label {
+  font-size: 0.75em;
+  color: var(--text-muted);
+}
+
+.lifeos-entry-missing {
+  background: var(--background-modifier-error) !important;
+}
+
+/* 收集箱 */
+.lifeos-inbox-count {
+  color: var(--text-muted);
+}
+
+/* 窄面板时入口变 2 列 */
+.lifeos-dashboard .lifeos-grid {
+  container-type: inline-size;
+}
+
+@container (max-width: 260px) {
+  .lifeos-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

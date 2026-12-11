@@ -259,10 +259,6 @@ export class TimelineView extends ItemView {
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
 
-    // 底部：速记（一行快记 + 打开今日速记）
-    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom lifeos-ov-bottom-single" });
-    const scratch = this.ovSection(bottom, "速记", "lifeos-card-scratch");
-    void this.renderScratchpad(scratch);
   }
 
   /** 概览时间轴：按时段排布今日日程 */
@@ -1348,36 +1344,5 @@ export class TimelineView extends ItemView {
     }
   }
 
-  // ============ 速记（概览内的一行快记） ============
-  private async renderScratchpad(sec: HTMLElement) {
-    // 一行快速记录：追加到 03-记录/想法.md
-    const ideaWrap = sec.createDiv({ cls: "lifeos-tl-idea" });
-    const input = ideaWrap.createEl("input", { type: "text", placeholder: "想到什么，记一笔（回车提交）…", attr: { "data-lifeos-focus": "scratch" } });
-    const submit = async () => {
-      const text = input.value.trim();
-      if (!text) return;
-      const stamp = new Date();
-      const line = `\n- ${text}（${stamp.getHours()}:${String(stamp.getMinutes()).padStart(2, "0")}）`;
-      const file = this.app.vault.getFileByPath("03-记录/想法.md");
-      if (file) {
-        await this.app.vault.process(file, (data) => data + line);
-        new Notice("已记录到 03-记录/想法.md");
-        input.value = "";
-      } else {
-        new Notice("未找到 03-记录/想法.md");
-      }
-    };
-    input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void submit(); });
-    ideaWrap.createEl("button", { text: "记录", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => void submit());
-
-    // 打开今日速记笔记（多行内容在笔记里写，不再占用概览空间）
-    const foot = sec.createDiv({ cls: "lifeos-pad-foot" });
-    const today = new Date();
-    const padPath = `03-记录/速记/${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}.md`;
-    foot.createSpan({ text: padPath });
-    foot.createEl("button", { text: "打开今日速记", cls: "lifeos-btn" }).addEventListener("click", () => {
-      void this.plugin.openScratchpadNote();
-    });
-  }
 
 }

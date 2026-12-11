@@ -15,7 +15,7 @@ import { computeFileChanges, ChangesModal } from "./changes";
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "time" | "projects" | "canvas" | "meetings" | "reports";
+type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings" | "reports";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -36,6 +36,8 @@ export class TimelineView extends ItemView {
   private tab: Tab = "overview";
   /** 下一次渲染是否强制绕过缓存（手动刷新 / 定时刷新时） */
   private forceNext = false;
+  /** 四象限页签当前选中的任务 ID */
+  private selectedTaskId: string | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -46,6 +48,10 @@ export class TimelineView extends ItemView {
   getIcon(): string { return "layout-dashboard"; }
 
   async onOpen() {
+    // 四象限页签的快捷键（1-4 归位、0 未分类、空格完成、退格删除）
+    this.registerDomEvent(document, "keydown", (e: KeyboardEvent) => {
+      void this.handleQuadrantKey(e);
+    });
     await this.render();
   }
 
@@ -67,6 +73,7 @@ export class TimelineView extends ItemView {
     await this.renderChrome(root);
     switch (this.tab) {
       case "overview": await this.renderOverviewTab(root); break;
+      case "todos": await this.renderTodosTab(root); break;
       case "time": await this.renderTimeTab(root); break;
       case "projects": await this.renderProjectsTab(root); break;
       case "canvas": await this.renderCanvasTab(root); break;
@@ -83,7 +90,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["reports", "复盘与知识库"],
+      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["reports", "复盘与知识库"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -384,6 +391,193 @@ export class TimelineView extends ItemView {
       });
     } catch (e: any) {
       container.setText(`同步状态失败：${e.message}`);
+    }
+  }
+
+  // ============ 待办四象限 ============
+  private readonly QUADS: Array<{ id: string; name: string; hint: string }> = [
+    { id: "1", name: "重要 · 紧急", hint: "立刻做" },
+    { id: "2", name: "重要 · 不紧急", hint: "安排时间做" },
+    { id: "3", name: "紧急 · 不重要", hint: "快速处理或交出去" },
+    { id: "4", name: "不重要 · 不紧急", hint: "可以不做" },
+  ];
+  private taskListId: string | null = null;
+
+  private async renderTodosTab(root: HTMLElement) {
+    const wrap = root.createDiv({ cls: "lifeos-tl-body" });
+    wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
+
+    if (!this.plugin.auth.isAuthorized()) {
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google，请到设置页完成授权" });
+      return;
+    }
+
+    wrap.createEl("div", { text: "加载待办…", cls: "lifeos-placeholder" });
+    let tasks: TaskItem[] = [];
+    try {
+      if (!this.taskListId) {
+        this.taskListId = this.plugin.settings.taskListId || (await this.plugin.tasks.listTaskLists())[0]?.id || null;
+      }
+      if (!this.taskListId) {
+        wrap.empty();
+        wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
+        wrap.createEl("div", { cls: "lifeos-placeholder", text: "没有可用的任务列表" });
+        return;
+      }
+      tasks = await this.plugin.tasks.openTasks(this.taskListId, this.forceNext);
+    } catch (e: any) {
+      wrap.empty();
+      wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: `待办加载失败：${e.message}` });
+      return;
+    }
+
+    wrap.empty();
+    wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
+
+    const hint = wrap.createDiv({ cls: "lifeos-quad-hint" });
+    hint.createSpan({ text: "拖拽到象限归类 · 选中后按 " });
+    for (const k of ["1", "2", "3", "4", "0", "空格"]) hint.createEl("kbd", { text: k });
+    hint.createSpan({ text: " 操作" });
+
+    const layout = wrap.createDiv({ cls: "lifeos-quad-layout" });
+
+    const zones = new Map<string, HTMLElement>();
+    const byQuad = new Map<string, TaskItem[]>();
+    byQuad.set("inbox", []);
+    for (const q of this.QUADS) byQuad.set(q.id, []);
+    for (const t of tasks) {
+      const q = this.plugin.settings.taskQuadrants[t.id];
+      const zoneId = q && ["1", "2", "3", "4", "inbox"].includes(q) ? q : "inbox";
+      byQuad.get(zoneId)!.push(t);
+    }
+
+    // 左列：未分类
+    const inbox = layout.createDiv({ cls: "lifeos-quad-col lifeos-quad-inbox" });
+    const inboxHead = inbox.createDiv({ cls: "lifeos-quad-head" });
+    inboxHead.createSpan({ cls: "lifeos-quad-name", text: "待分类" });
+    inboxHead.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get("inbox")!.length) });
+    const inboxZone = inbox.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": "inbox" } });
+    zones.set("inbox", inboxZone);
+    if (!byQuad.get("inbox")!.length) {
+      inboxZone.createEl("div", { cls: "lifeos-quad-empty", text: "拖到这里暂存" });
+    }
+    for (const t of byQuad.get("inbox")!) inboxZone.appendChild(this.buildQuadCard(t));
+
+    // 右侧：2×2 象限
+    const matrix = layout.createDiv({ cls: "lifeos-quad-matrix" });
+    for (const q of this.QUADS) {
+      const col = matrix.createDiv({ cls: `lifeos-quad-col q-${q.id}` });
+      const head = col.createDiv({ cls: "lifeos-quad-head" });
+      head.createSpan({ cls: "lifeos-quad-dot" });
+      head.createSpan({ cls: "lifeos-quad-name", text: q.name });
+      head.createSpan({ cls: "lifeos-quad-sub", text: q.hint });
+      head.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get(q.id)!.length) });
+      const zone = col.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": q.id } });
+      zones.set(q.id, zone);
+      if (!byQuad.get(q.id)!.length) {
+        zone.createEl("div", { cls: "lifeos-quad-empty", text: "拖任务到这里" });
+      }
+      for (const t of byQuad.get(q.id)!) zone.appendChild(this.buildQuadCard(t));
+    }
+
+    // 拖拽
+    for (const [zoneId, zone] of zones) {
+      zone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        zone.addClass("is-drop");
+      });
+      zone.addEventListener("dragleave", (e) => {
+        if (!zone.contains(e.relatedTarget as Node)) zone.removeClass("is-drop");
+      });
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.removeClass("is-drop");
+        const id = e.dataTransfer?.getData("text/plain");
+        if (id) void this.moveTask(id, zoneId);
+      });
+    }
+
+    if (!tasks.length) {
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: "没有未完成的待办 ✨" });
+    }
+  }
+
+  private buildQuadCard(t: TaskItem): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "lifeos-qcard" + (this.selectedTaskId === t.id ? " is-selected" : "");
+    card.draggable = true;
+    card.dataset.id = t.id;
+
+    const check = document.createElement("button");
+    check.className = "lifeos-qcheck";
+    check.title = "标记完成";
+    check.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.completeTask(t.id);
+    });
+    card.appendChild(check);
+
+    const body = document.createElement("div");
+    body.className = "lifeos-qcard-body";
+    const title = body.createDiv({ cls: "lifeos-qcard-title", text: t.title });
+    if (t.due) body.createDiv({ cls: "lifeos-qcard-due", text: t.due.slice(0, 10) });
+    card.appendChild(body);
+
+    card.addEventListener("click", () => {
+      this.selectedTaskId = t.id;
+      for (const el of this.contentEl.querySelectorAll(".lifeos-qcard.is-selected")) el.removeClass("is-selected");
+      card.addClass("is-selected");
+    });
+    card.addEventListener("dragstart", (e) => {
+      e.dataTransfer?.setData("text/plain", t.id);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      this.selectedTaskId = t.id;
+    });
+
+    return card;
+  }
+
+  private async moveTask(id: string, zone: string) {
+    this.plugin.settings.taskQuadrants[id] = zone;
+    await this.plugin.saveSettings();
+    this.selectedTaskId = id;
+    await this.render();
+  }
+
+  private async completeTask(id: string) {
+    if (!this.taskListId) return;
+    try {
+      await this.plugin.tasks.completeTask(this.taskListId, id);
+      delete this.plugin.settings.taskQuadrants[id];
+      await this.plugin.saveSettings();
+      if (this.selectedTaskId === id) this.selectedTaskId = null;
+      new Notice("已完成");
+      await this.render();
+    } catch (e: any) {
+      new Notice(`完成失败：${e.message}`);
+    }
+  }
+
+  private async handleQuadrantKey(e: KeyboardEvent) {
+    if (this.tab !== "todos" || !this.selectedTaskId) return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName?.toLowerCase();
+    if (tag === "input" || tag === "textarea" || target?.isContentEditable) return;
+
+    const id = this.selectedTaskId;
+    if (["1", "2", "3", "4"].includes(e.key)) {
+      e.preventDefault();
+      await this.moveTask(id, e.key);
+    } else if (e.key === "0") {
+      e.preventDefault();
+      await this.moveTask(id, "inbox");
+    } else if (e.key === " ") {
+      e.preventDefault();
+      await this.completeTask(id);
+    } else if (e.key === "Escape") {
+      this.selectedTaskId = null;
+      await this.render();
     }
   }
 
@@ -871,6 +1065,52 @@ export class TimelineView extends ItemView {
     };
     input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") submit(); });
     ideaWrap.createEl("button", { text: "记录", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => submit());
+
+    // 多行速记本：自动保存到 03-记录/速记/YYYY-MM-DD.md
+    wrap.createEl("h4", { text: "速记本", cls: "lifeos-tl-grouphead" });
+    const padWrap = wrap.createDiv({ cls: "lifeos-pad" });
+    const pad = padWrap.createEl("textarea", {
+      cls: "lifeos-pad-input",
+      attr: { placeholder: "零散想法、会议要点、灵感……自动保存到 03-记录/速记/" },
+    });
+    const today = new Date();
+    const padPath = `03-记录/速记/${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}.md`;
+    try {
+      if (await this.app.vault.adapter.exists(padPath)) {
+        pad.value = await this.app.vault.adapter.read(padPath);
+      }
+    } catch { /* 无历史速记 */ }
+
+    let padTimer: number | null = null;
+    let padSaved = "";
+    const savePad = async () => {
+      const text = pad.value;
+      if (text === padSaved) return;
+      try {
+        const folder = "03-记录/速记";
+        if (!this.app.vault.getAbstractFileByPath(folder)) {
+          try { await this.app.vault.createFolder(folder); } catch { /* 已存在 */ }
+        }
+        if (await this.app.vault.adapter.exists(padPath)) {
+          await this.app.vault.adapter.write(padPath, text);
+        } else {
+          await this.app.vault.create(padPath, text);
+        }
+        padSaved = text;
+        padWrap.addClass("is-saved");
+        window.setTimeout(() => padWrap.removeClass("is-saved"), 1200);
+      } catch (e: any) {
+        new Notice(`速记保存失败：${e.message}`);
+      }
+    };
+    pad.addEventListener("input", () => {
+      if (padTimer) window.clearTimeout(padTimer);
+      padTimer = window.setTimeout(() => void savePad(), 800);
+    });
+    pad.addEventListener("blur", () => void savePad());
+    const padFoot = padWrap.createDiv({ cls: "lifeos-pad-foot" });
+    padFoot.createSpan({ text: padPath });
+    padFoot.createEl("button", { text: "立即保存", cls: "lifeos-btn" }).addEventListener("click", () => void savePad());
 
     // 自动报告
     wrap.createEl("h4", { text: "自动复盘报告", cls: "lifeos-tl-grouphead" });

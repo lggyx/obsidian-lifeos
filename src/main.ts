@@ -26,6 +26,8 @@ interface LifeOSSettings {
   syncIntervalMinutes: number;
   deviceName: string;
   lastSyncedCommit: string;  // 上次成功同步的远端 HEAD（基准）
+  /** 任务四象限映射：taskId -> "1" | "2" | "3" | "4" | "inbox" */
+  taskQuadrants: Record<string, string>;
 }
 
 const DEFAULT_SETTINGS: LifeOSSettings = {
@@ -42,6 +44,7 @@ const DEFAULT_SETTINGS: LifeOSSettings = {
   syncIntervalMinutes: 30,
   deviceName: "Linux",
   lastSyncedCommit: "",
+  taskQuadrants: {},
 };
 
 export default class LifeOSPlugin extends Plugin {

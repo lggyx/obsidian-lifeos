@@ -36,8 +36,8 @@
 
 插件已改为使用 Obsidian 官方 API（Vault Adapter + requestUrl），桌面与移动端都可以加载。移动端目前的能力边界：
 
-- 可用：GitHub 同步、项目组织甘特图、画板预览、会议笔记、复盘报告、随想与多行速记本、四象限待办界面。
-- 不可用：Google 日历/待办（OAuth 需要桌面端本地回调服务器）。移动端的日历与待办数据需要等桌面端把缓存写入 vault 后再同步，属于下一阶段功能。
+- 可用：GitHub 同步、项目组织甘特图、画板预览、会议笔记、随想与多行速记本、四象限待办界面。
+- Google 日历/待办：移动端不支持 OAuth 授权，但可以只读展示。桌面端授权后会把近 90 天到未来一年的日历与待办快照写入 vault 的 `.lifeos/google-cache.json`，随 GitHub 同步到手机；手机端读该快照展示，勾选完成任务等写操作仍需在桌面端进行。桌面端启动约 5 秒后会自动刷新快照。
 - 安装方式：把 `main.js`、`manifest.json`、`styles.css` 复制到手机 vault 的 `.obsidian/plugins/lifeos/` 目录（Android 可用文件管理器，iOS 通过「文件」App 拷入 Obsidian 文件夹），然后在 Obsidian 移动端「设置 → 第三方插件」中启用。注意从 GitHub 下载 Release 附件或自行构建，手机上没有构建环境。
 
 ## 本地安装

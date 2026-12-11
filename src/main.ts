@@ -1,4 +1,4 @@
-import { Plugin, Notice, Modal, Setting } from "obsidian";
+import { Plugin, Notice, Modal, Setting, Platform } from "obsidian";
 import { LifeOSView, VIEW_TYPE_LIFEOS } from "./view";
 import { TimelineView, VIEW_TYPE_TIMELINE } from "./timeline";
 import { LifeOSSettingTab } from "./settings";
@@ -113,6 +113,8 @@ export default class LifeOSPlugin extends Plugin {
       this.activateTimelineOnce();
       this.restartRefreshTimer();
       this.restartSyncTimer();
+      // 桌面端启动后刷新移动端只读快照
+      window.setTimeout(() => void this.refreshMobileSnapshot(), 5000);
       // this.startReportScheduler(); —— 复盘模块暂停，恢复页签后再启用
     });
   }
@@ -188,6 +190,40 @@ export default class LifeOSPlugin extends Plugin {
     const leaf = workspace.getLeaf(true);
     leaf.setViewState({ type: VIEW_TYPE_TIMELINE, active: true });
     workspace.revealLeaf(leaf);
+  }
+
+  /** 是否有可用的 Google 数据（桌面授权，或移动端存在快照） */
+  hasGoogleData(): boolean {
+    return this.auth.isAuthorized() || (Platform.isMobileApp && this.cache.hasMobileData());
+  }
+
+  /** Google 写操作是否可用（移动端只读） */
+  canWriteGoogle(): boolean {
+    return Platform.isDesktopApp && this.auth.isAuthorized();
+  }
+
+  /**
+   * 桌面端：把未来一年日历与待办写入 vault 快照（.lifeos/google-cache.json），
+   * 随 GitHub 同步到移动端供只读展示。
+   */
+  async refreshMobileSnapshot(): Promise<void> {
+    if (!Platform.isDesktopApp || !this.auth.isAuthorized()) return;
+    try {
+      const now = new Date();
+      const start = new Date(now); start.setDate(start.getDate() - 90);
+      const end = new Date(now); end.setDate(end.getDate() + 365);
+      const events = await this.calendar.rangeEvents(this.settings.calendarIds, start, end, 2500, true);
+      const lists = await this.tasks.listTaskLists();
+      const taskLists: Array<{ listId: string; title: string; items: any[] }> = [];
+      for (const l of lists.slice(0, 5)) {
+        try {
+          taskLists.push({ listId: l.id, title: l.title, items: await this.tasks.openTasks(l.id, true) });
+        } catch { /* 单个列表失败跳过 */ }
+      }
+      await this.cache.writeMobileSnapshot(events, taskLists);
+    } catch (e) {
+      console.error("[lifeos] 移动端快照更新失败", e);
+    }
   }
 
   /** 重建 GitHubSync（token/repo 变更后调用） */

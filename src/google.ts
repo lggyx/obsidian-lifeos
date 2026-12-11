@@ -348,6 +348,10 @@ export class GoogleCalendar {
 
     if (this.cache) {
       await this.cache.init();
+      // 移动端只读：使用桌面端同步到 vault 的快照
+      if (!Platform.isDesktopApp) {
+        return this.cache.getSnapshotEvents(start, end);
+      }
       const cached = this.cache.getRange(calendarIds, start, end, maxResults);
       if (!force && cached) return cached;
     }
@@ -397,6 +401,12 @@ export class GoogleTasks {
   ) {}
 
   async listTaskLists(): Promise<Array<{ id: string; title: string }>> {
+    if (this.cache) {
+      await this.cache.init();
+      if (!Platform.isDesktopApp) {
+        return this.cache.getSnapshotTaskLists().map((l) => ({ id: l.listId, title: l.title }));
+      }
+    }
     const data = await this.api("https://tasks.googleapis.com/tasks/v1/users/@me/lists");
     return (data.items ?? []).map((l: any) => ({ id: l.id, title: l.title }));
   }
@@ -404,6 +414,9 @@ export class GoogleTasks {
   async openTasks(listId: string, force = false): Promise<TaskItem[]> {
     if (this.cache) {
       await this.cache.init();
+      if (!Platform.isDesktopApp) {
+        return this.cache.getSnapshotTasks(listId);
+      }
       const cached = this.cache.getTasks(listId);
       if (!force && cached) return cached;
     }

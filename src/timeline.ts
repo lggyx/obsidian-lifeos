@@ -240,7 +240,7 @@ export class TimelineView extends ItemView {
   }
 
   private async renderTodayEvents(container: HTMLElement) {
-    if (!this.plugin.auth.isAuthorized()) {
+    if (!this.plugin.hasGoogleData()) {
       container.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google，请到设置页完成授权" });
       return;
     }
@@ -270,7 +270,7 @@ export class TimelineView extends ItemView {
   }
 
   private async renderTasks(container: HTMLElement) {
-    if (!this.plugin.auth.isAuthorized()) {
+    if (!this.plugin.hasGoogleData()) {
       container.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google" });
       return;
     }
@@ -292,6 +292,11 @@ export class TimelineView extends ItemView {
         const cb = row.createEl("input", { type: "checkbox" });
         cb.checked = t.completed;
         cb.addEventListener("change", async () => {
+          if (!this.plugin.canWriteGoogle()) {
+            cb.checked = false;
+            new Notice("移动端只读，请在桌面端完成该任务");
+            return;
+          }
           row.addClass("is-done");
           try {
             await this.plugin.tasks.completeTask(listId, t.id);
@@ -407,7 +412,7 @@ export class TimelineView extends ItemView {
     const wrap = root.createDiv({ cls: "lifeos-tl-body" });
     wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
 
-    if (!this.plugin.auth.isAuthorized()) {
+    if (!this.plugin.hasGoogleData()) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google，请到设置页完成授权" });
       return;
     }
@@ -514,6 +519,10 @@ export class TimelineView extends ItemView {
     check.title = "标记完成";
     check.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (!this.plugin.canWriteGoogle()) {
+        new Notice("移动端只读，请在桌面端完成该任务");
+        return;
+      }
       void this.completeTask(t.id);
     });
     card.appendChild(check);
@@ -587,7 +596,7 @@ export class TimelineView extends ItemView {
     const wrap = root.createDiv({ cls: "lifeos-tl-body" });
     wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });
 
-    if (!this.plugin.auth.isAuthorized()) {
+    if (!this.plugin.hasGoogleData()) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google，请到设置页完成授权" });
       return;
     }
@@ -1008,7 +1017,7 @@ export class TimelineView extends ItemView {
     const start = new Date(now2); start.setHours(0, 0, 0, 0);
     const end = new Date(start); end.setDate(end.getDate() + 7);
     let upcoming: CalendarEvent[] = [];
-    if (this.plugin.auth.isAuthorized()) {
+    if (this.plugin.hasGoogleData()) {
       try {
         const events = await this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, start, end, 250, this.forceNext);
         upcoming = events.filter((e) => /会|meeting|会议/i.test(e.title));

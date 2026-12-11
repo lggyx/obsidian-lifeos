@@ -1,6 +1,7 @@
 // 本地缓存：日历事件按查询区间缓存、待办按任务列表缓存
 // 存放在插件目录 cache.json（已被同步忽略），避免每次打开面板都请求 Google
 
+import { Platform, normalizePath } from "obsidian";
 import type { Plugin } from "obsidian";
 import type { CalendarEvent, TaskItem } from "./google";
 
@@ -31,6 +32,22 @@ interface CacheFile {
   ranges: Record<string, RangeEntry>;
   tasks: Record<string, TaskEntry>;
 }
+
+/** 移动端只读快照：桌面端写入 vault，随 GitHub 同步到手机 */
+export interface MobileTaskList {
+  listId: string;
+  title: string;
+  items: TaskItem[];
+}
+
+interface MobileSnapshot {
+  version: 1;
+  updatedAt: string;
+  events: SerializedEvent[];
+  taskLists: MobileTaskList[];
+}
+
+const MOBILE_SNAPSHOT_PATH = ".lifeos/google-cache.json";
 
 /** 缓存有效期：5 分钟内的重复访问直接命中，不请求 Google */
 export const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -65,6 +82,7 @@ function deserializeEvent(ev: SerializedEvent): CalendarEvent {
 
 export class GoogleCache {
   private data: CacheFile = { version: 1, ranges: {}, tasks: {} };
+  private snapshot: MobileSnapshot | null = null;
   private loaded = false;
   private path: string;
   private saveQueue: Promise<void> = Promise.resolve();
@@ -90,6 +108,72 @@ export class GoogleCache {
     } catch {
       // 首次运行没有缓存文件，忽略
     }
+    // 移动端加载桌面同步过来的只读快照
+    if (Platform.isMobileApp) {
+      await this.loadMobileSnapshot();
+    }
+  }
+
+  private async loadMobileSnapshot(): Promise<void> {
+    try {
+      const adapter = this.plugin.app.vault.adapter;
+      const p = normalizePath(MOBILE_SNAPSHOT_PATH);
+      if (!(await adapter.exists(p))) return;
+      const raw = JSON.parse(await adapter.read(p)) as MobileSnapshot;
+      if (raw?.version === 1) this.snapshot = raw;
+    } catch {
+      this.snapshot = null;
+    }
+  }
+
+  /** 移动端是否有可用的快照数据 */
+  hasMobileData(): boolean {
+    return !!this.snapshot && (this.snapshot.events.length > 0 || this.snapshot.taskLists.length > 0);
+  }
+
+  /** 从快照按时间段筛选事件 */
+  getSnapshotEvents(start: Date, end: Date): CalendarEvent[] {
+    if (!this.snapshot) return [];
+    return this.snapshot.events
+      .map(deserializeEvent)
+      .filter((e) => e.start.getTime() < end.getTime() && e.end.getTime() > start.getTime())
+      .sort((a, b) => a.start.getTime() - b.start.getTime());
+  }
+
+  getSnapshotTaskLists(): Array<{ listId: string; title: string }> {
+    return (this.snapshot?.taskLists ?? []).map((l) => ({ listId: l.listId, title: l.title }));
+  }
+
+  getSnapshotTasks(listId?: string): TaskItem[] {
+    if (!this.snapshot) return [];
+    const list = listId
+      ? this.snapshot.taskLists.find((l) => l.listId === listId)
+      : this.snapshot.taskLists[0];
+    return list?.items ?? [];
+  }
+
+  /** 桌面端：把未来一年日历与待办写入 vault 快照（移动端只读） */
+  async writeMobileSnapshot(events: CalendarEvent[], taskLists: MobileTaskList[]): Promise<void> {
+    if (!Platform.isDesktopApp) return;
+    const snap: MobileSnapshot = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      events: events.map(serializeEvent),
+      taskLists,
+    };
+    const json = JSON.stringify(snap);
+    const adapter = this.plugin.app.vault.adapter;
+    const p = normalizePath(MOBILE_SNAPSHOT_PATH);
+    try {
+      if (await adapter.exists(p)) {
+        const old = await adapter.read(p);
+        if (old === json) return; // 内容未变，避免同步抖动
+      } else {
+        await adapter.mkdir(".lifeos");
+      }
+    } catch { /* 目录已存在或读取失败，继续写入 */ }
+    await adapter.write(p, json);
+    this.snapshot = snap;
   }
 
   /** 区间缓存 key：时间段 + 日历集合 + 上限（上限不同结果可能被截断） */

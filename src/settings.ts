@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Notice, setIcon } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice, setIcon, Platform } from "obsidian";
 import type LifeOSPlugin from "./main";
 
 const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
@@ -38,11 +38,23 @@ export class LifeOSSettingTab extends PluginSettingTab {
   private renderGoogle(container: HTMLElement) {
     const section = this.section(container, "google", "Google 集成", "日历与待办");
 
-    // 授权状态徽章
-    const isAuthed = this.plugin.auth.isAuthorized();
+    const isDesktop = Platform.isDesktopApp;
+    const isAuthed = isDesktop ? this.plugin.auth.isAuthorized() : this.plugin.hasGoogleData();
     const badge = section.createDiv({ cls: "lifeos-status-row" });
     const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? "is-ok" : "is-off"}` });
-    badge.createSpan({ text: isAuthed ? "已授权" : "未授权", cls: "lifeos-status-text" });
+    badge.createSpan({
+      text: isDesktop
+        ? (isAuthed ? "已授权" : "未授权")
+        : (isAuthed ? "移动端缓存模式（只读）" : "未同步缓存"),
+      cls: "lifeos-status-text",
+    });
+    if (!isDesktop) {
+      section.createEl("p", {
+        cls: "lifeos-placeholder",
+        text: "移动端不支持 Google 授权。请在桌面端完成授权，插件会把日历与待办快照写入 vault（.lifeos/google-cache.json），随 GitHub 同步后手机即可只读查看。",
+      });
+      return;
+    }
 
     // 操作按钮
     const actions = section.createDiv({ cls: "lifeos-settings-actions" });
@@ -54,6 +66,7 @@ export class LifeOSSettingTab extends PluginSettingTab {
       try {
         await this.plugin.auth.authorize();
         new Notice("Google 授权成功");
+        void this.plugin.refreshMobileSnapshot();
         this.display();
       } catch (e: any) {
         new Notice(`授权失败：${e.message}`);

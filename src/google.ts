@@ -3,6 +3,7 @@ import * as http from "http";
 import * as https from "https";
 import { exec } from "child_process";
 import { URL } from "url";
+import type { GoogleCache } from "./cache";
 
 // 默认 token 存储 key（localStorage，不写入 vault）
 const TOKEN_KEY = "lifeos.google.token";
@@ -285,26 +286,44 @@ export class GoogleAuth {
 }
 
 export class GoogleCalendar {
-  constructor(private auth: GoogleAuth) {}
+  constructor(
+    private auth: GoogleAuth,
+    private cache?: GoogleCache,
+  ) {}
 
   async listCalendars(): Promise<Array<{ id: string; summary: string }>> {
     const data = await this.api("https://www.googleapis.com/calendar/v3/users/me/calendarList");
     return (data.items ?? []).map((c: any) => ({ id: c.id, summary: c.summary }));
   }
 
-  async todayEvents(calendarIds: string[]): Promise<CalendarEvent[]> {
+  async todayEvents(calendarIds: string[], force = false): Promise<CalendarEvent[]> {
     const now = new Date();
     const start = new Date(now); start.setHours(0, 0, 0, 0);
     const end = new Date(start); end.setDate(end.getDate() + 1);
     // 向前多取 31 天，兜住开始于今天之前、仍跨到今天的跨天事件
     const fetchStart = new Date(start); fetchStart.setDate(fetchStart.getDate() - 31);
-    const all = await this.rangeEvents(calendarIds, fetchStart, end, 500);
+    const all = await this.rangeEvents(calendarIds, fetchStart, end, 500, force);
     return all.filter((e) => eventOverlapsRange(e, start, end));
   }
 
-  /** 拉取任意时间段的日程（时间视图用） */
-  async rangeEvents(calendarIds: string[], start: Date, end: Date, maxResults = 250): Promise<CalendarEvent[]> {
+  /**
+   * 拉取任意时间段的日程（时间视图用）。
+   * force=false 时优先命中本地缓存（5 分钟有效），避免重复访问 Google。
+   */
+  async rangeEvents(
+    calendarIds: string[],
+    start: Date,
+    end: Date,
+    maxResults = 250,
+    force = false,
+  ): Promise<CalendarEvent[]> {
     if (!calendarIds.length) calendarIds = ["primary"];
+
+    if (this.cache) {
+      await this.cache.init();
+      const cached = this.cache.getRange(calendarIds, start, end, maxResults);
+      if (!force && cached) return cached;
+    }
 
     const all: CalendarEvent[] = [];
     for (const id of calendarIds) {
@@ -331,7 +350,9 @@ export class GoogleCalendar {
         });
       }
     }
-    return all.sort((a, b) => a.start.getTime() - b.start.getTime());
+    const sorted = all.sort((a, b) => a.start.getTime() - b.start.getTime());
+    this.cache?.setRange(calendarIds, start, end, maxResults, sorted, sorted.length >= maxResults);
+    return sorted;
   }
 
   private async api(url: string): Promise<any> {
@@ -344,24 +365,34 @@ export class GoogleCalendar {
 }
 
 export class GoogleTasks {
-  constructor(private auth: GoogleAuth) {}
+  constructor(
+    private auth: GoogleAuth,
+    private cache?: GoogleCache,
+  ) {}
 
   async listTaskLists(): Promise<Array<{ id: string; title: string }>> {
     const data = await this.api("https://tasks.googleapis.com/tasks/v1/users/@me/lists");
     return (data.items ?? []).map((l: any) => ({ id: l.id, title: l.title }));
   }
 
-  async openTasks(listId: string): Promise<TaskItem[]> {
+  async openTasks(listId: string, force = false): Promise<TaskItem[]> {
+    if (this.cache) {
+      await this.cache.init();
+      const cached = this.cache.getTasks(listId);
+      if (!force && cached) return cached;
+    }
     const data = await this.api(
       `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks?showCompleted=false&showHidden=false&maxResults=50`,
     );
-    return (data.items ?? []).map((t: any) => ({
+    const items = (data.items ?? []).map((t: any) => ({
       id: t.id,
       title: t.title ?? "(无标题)",
       due: t.due,
       notes: t.notes,
       completed: t.status === "completed",
     }));
+    this.cache?.setTasks(listId, items);
+    return items;
   }
 
   async completeTask(listId: string, taskId: string): Promise<void> {
@@ -382,6 +413,8 @@ export class GoogleTasks {
       },
     );
     if (!res.ok) throw new Error(`完成任务失败: ${res.status}`);
+    // 完成任务后让该列表的缓存失效，下次自动拉到最新
+    this.cache?.invalidateTasks(listId);
   }
 
   private async api(url: string): Promise<any> {

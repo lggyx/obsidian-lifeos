@@ -8,6 +8,7 @@ import { ChangeTracker } from "./tracker";
 import { SyncPlanner, ConflictItem, SyncDecision } from "./sync-engine";
 import { MergeConflictModal } from "./merge-modal";
 import { generateReport, reportExists, ReportKind } from "./report";
+import { GoogleCache } from "./cache";
 
 interface LifeOSSettings {
   // Google
@@ -48,6 +49,7 @@ export default class LifeOSPlugin extends Plugin {
   auth!: GoogleAuth;
   calendar!: GoogleCalendar;
   tasks!: GoogleTasks;
+  cache!: GoogleCache;
   gh!: GitHubSync;
   tracker!: ChangeTracker;
   planner!: SyncPlanner;
@@ -61,12 +63,15 @@ export default class LifeOSPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
 
+    this.cache = new GoogleCache(this);
+    await this.cache.init();
+
     this.auth = new GoogleAuth(
       () => this.settings.clientId,
       () => this.settings.clientSecret,
     );
-    this.calendar = new GoogleCalendar(this.auth);
-    this.tasks = new GoogleTasks(this.auth);
+    this.calendar = new GoogleCalendar(this.auth, this.cache);
+    this.tasks = new GoogleTasks(this.auth, this.cache);
 
     this.gh = new GitHubSync({
       token: this.settings.ghToken,
@@ -479,7 +484,8 @@ export default class LifeOSPlugin extends Plugin {
 
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TIMELINE)) {
-      void (leaf.view as TimelineView).refresh();
+      // 定时刷新要真正拉新数据，绕过 5 分钟缓存
+      void (leaf.view as TimelineView).refresh({ force: true });
     }
   }
 

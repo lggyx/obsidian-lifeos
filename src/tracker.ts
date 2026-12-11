@@ -43,6 +43,8 @@ const DEFAULT_IGNORES = [
   "07-收集箱/",
   // 敏感文件：token / 密钥 / 同步快照 永不同步
   ".obsidian/plugins/lifeos/snapshot.json",
+  // 日历/待办本地缓存：个人数据，只在本机使用
+  ".obsidian/plugins/lifeos/cache.json",
   // 审计日志：本地记录，不同步（避免每次同步写日志又触发下次同步）
   "AUDIT-LOG.jsonl",
 ];

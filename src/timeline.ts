@@ -34,6 +34,8 @@ export class TimelineView extends ItemView {
   private events: CalendarEvent[] = [];
   private loading = false;
   private tab: Tab = "overview";
+  /** 下一次渲染是否强制绕过缓存（手动刷新 / 定时刷新时） */
+  private forceNext = false;
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -50,9 +52,10 @@ export class TimelineView extends ItemView {
   async onClose() {}
 
   /** 外部触发刷新（可指定标签或时间粒度） */
-  async refresh(opts?: { tab?: Tab; scale?: TimeScale }) {
+  async refresh(opts?: { tab?: Tab; scale?: TimeScale; force?: boolean }) {
     if (opts?.tab) this.tab = opts.tab;
     if (opts?.scale) this.scale = opts.scale;
+    if (opts?.force) this.forceNext = true;
     await this.render();
   }
 
@@ -69,6 +72,7 @@ export class TimelineView extends ItemView {
       case "meetings": await this.renderMeetingsTab(root); break;
       case "reports": await this.renderReportsTab(root); break;
     }
+    this.forceNext = false;
   }
 
   /** 顶部：标签切换 + 时间粒度切换 + 前后导航 */
@@ -105,7 +109,9 @@ export class TimelineView extends ItemView {
     }
     if (this.tab === "overview") {
       const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
-      actions.createEl("button", { text: "刷新", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => void this.render());
+      actions.createEl("button", { text: "刷新", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => {
+        void this.refresh({ force: true });
+      });
     }
   }
 
@@ -227,7 +233,7 @@ export class TimelineView extends ItemView {
     }
     container.setText("加载中…");
     try {
-      const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds);
+      const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds, this.forceNext);
       container.empty();
       if (!events.length) {
         container.createEl("div", { cls: "lifeos-placeholder", text: "今天没有日程 🎉" });
@@ -265,7 +271,7 @@ export class TimelineView extends ItemView {
         container.setText("（无任务列表）");
         return;
       }
-      const tasks = await this.plugin.tasks.openTasks(listId);
+      const tasks = await this.plugin.tasks.openTasks(listId, this.forceNext);
       container.empty();
       if (!tasks.length) {
         container.createEl("div", { cls: "lifeos-placeholder", text: "没有待办 ✨" });
@@ -399,6 +405,7 @@ export class TimelineView extends ItemView {
         fetchStart,
         range.end,
         2500,
+        this.forceNext,
       );
     } catch (e: any) {
       wrap.empty();
@@ -635,7 +642,7 @@ export class TimelineView extends ItemView {
     let upcoming: CalendarEvent[] = [];
     if (this.plugin.auth.isAuthorized()) {
       try {
-        const events = await this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, start, end);
+        const events = await this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, start, end, 250, this.forceNext);
         upcoming = events.filter((e) => /会|meeting|会议/i.test(e.title));
       } catch { /* 授权问题只显示笔记部分 */ }
     }

@@ -284,12 +284,12 @@ export class LifeOSSettingTab extends PluginSettingTab {
       );
     new Setting(syncSection)
       .setName("同步模式")
-      .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。手动同步与定时同步都遵循此模式，但概览页的三个按钮可临时覆盖。")
+      .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。命令面板的“按设置的同步模式”和定时同步都遵循此选择；概览页三个按钮可临时覆盖。")
       .addDropdown((d) =>
         d
-          .addOption("two-way", "双向合并（本地 ↔ 远端）")
-          .addOption("push-only", "只推送（本地 → 远端）")
-          .addOption("pull-only", "只拉取（远端 → 本地）")
+          .addOption("two-way", "双向合并")
+          .addOption("push-only", "只推送")
+          .addOption("pull-only", "只拉取")
           .setValue(this.plugin.settings.autoSyncMode)
           .onChange(async (v) => {
             this.plugin.settings.autoSyncMode = v as "two-way" | "push-only" | "pull-only";

@@ -1670,3 +1670,12 @@
   .lifeos-ai-input-row { flex-direction: column; align-items: stretch; }
   .lifeos-ai-send { width: 100%; }
 }
+
+/* 下拉框：不要影响 Obsidian 的隐藏测量副本，否则宽度会被强制导致文字截断 */
+.lifeos-settings select:not(.is-measuring) {
+  min-width: 180px;
+  max-width: 100%;
+}
+.lifeos-settings select.is-measuring {
+  min-width: 0;
+}

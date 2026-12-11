@@ -25,7 +25,7 @@ export interface AiResult {
 }
 
 const SYSTEM_PROMPT = `你是 LifeOS 的个人记录助手，帮助用户把口述内容整理成笔记或待办。
-当前日期：__DATE__。
+当前日期：__DATE__（__WEEKDAY__）。
 
 请只输出一个 JSON 对象，不要输出 Markdown 代码块或多余文字，格式：
 {
@@ -40,6 +40,7 @@ const SYSTEM_PROMPT = `你是 LifeOS 的个人记录助手，帮助用户把口�
 规则：
 1. 用户说“记一下/记录/备忘”时，默认用 append_note 追加到 03-记录/想法.md；只有用户明确要求新笔记时才用 create_note。
 2. 用户说要“做/提醒我/待办/任务”时用 create_task，due 只填 YYYY-MM-DD 或 null；quadrant 可选 "1"-"4" 或 "inbox"，不确定就给 "inbox"。
+   - due 必须是今天或未来日期（“周五前”“下周”等按当前日期推算），除非用户明确说要过去某天。
 3. 不要编造用户没说的内容；content 保持简洁，必要时用列表。
 4. 没有可执行动作时 actions 返回空数组，只回复文字。
 5. 所有内容使用中文（用户原文是其他语言时保持原文）。`;
@@ -90,7 +91,11 @@ export class AiClient {
 
   /** 把自然语言转换为“回复 + 动作” */
   async interpret(userText: string, history: AiChatMessage[] = []): Promise<AiResult> {
-    const system = SYSTEM_PROMPT.replace("__DATE__", new Date().toISOString().slice(0, 10));
+    const now = new Date();
+    const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+    const system = SYSTEM_PROMPT
+      .replace("__DATE__", `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`)
+      .replace("__WEEKDAY__", `周${weekdays[now.getDay()]}`);
     const messages: AiChatMessage[] = [
       { role: "system", content: system },
       ...history.slice(-6),

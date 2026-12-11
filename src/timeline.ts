@@ -41,6 +41,7 @@ export class TimelineView extends ItemView {
   private aiMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
   private aiPending: import("./ai").AiAction[] = [];
   private aiBusy = false;
+  private lastPointerDown: HTMLElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -51,10 +52,19 @@ export class TimelineView extends ItemView {
   getIcon(): string { return "layout-dashboard"; }
 
   async onOpen() {
+    this.repairLeakedModalScope();
     // 四象限页签的快捷键（1-4 归位、0 未分类、空格完成、退格删除）
     this.registerDomEvent(document, "keydown", (e: KeyboardEvent) => {
       void this.handleQuadrantKey(e);
     });
+    // 输入焦点保持器：点击输入后若被外部立即失焦，自动恢复
+    this.registerDomEvent(this.contentEl, "mousedown", (e) => {
+      this.lastPointerDown = e.target as HTMLElement;
+    }, true);
+    this.registerDomEvent(this.contentEl, "focusin", (e) => {
+      this.repairLeakedModalScope();
+      this.armFocusKeeper(e.target as HTMLElement);
+    }, true);
     await this.render();
   }
 
@@ -66,6 +76,56 @@ export class TimelineView extends ItemView {
     if (opts?.scale) this.scale = opts.scale;
     if (opts?.force) this.forceNext = true;
     await this.render();
+  }
+
+  /**
+   * 修复 Obsidian 设置弹窗关闭后残留的 modal 键盘作用域：
+   * 它会把面板内输入框的焦点立即 blur 掉。只弹出容器已脱离 DOM 的失效作用域。
+   */
+  private repairLeakedModalScope(): void {
+    try {
+      const km = (this.app as any).keymap;
+      if (!km || typeof km.getWindowStack !== "function" || typeof km.popScope !== "function") return;
+      const stack = km.getWindowStack(activeWindow);
+      let guard = 0;
+      while (stack && stack.scope && stack.scope.tabFocusContainerEl &&
+             !stack.scope.tabFocusContainerEl.isConnected && guard < 6) {
+        km.popScope(stack.scope);
+        guard++;
+      }
+    } catch { /* 非关键路径，失败不影响使用 */ }
+  }
+
+  /** 输入框获得焦点后短时间内被不明原因夺走时，尝试恢复一次 */
+  private armFocusKeeper(el: HTMLElement) {
+    if (!el || !el.dataset || !el.dataset.lifeosFocus) return;
+    const at = Date.now();
+    window.setTimeout(() => {
+      if (!el.isConnected) return;
+      if (document.activeElement === el) {
+        // 稳定获得焦点，清空重试计数
+        window.setTimeout(() => {
+          if (document.activeElement === el) delete el.dataset.lifeosRefocus;
+        }, 600);
+        return;
+      }
+      // 只处理“刚聚焦就被抢”的情况
+      if (Date.now() - at > 180) return;
+      const attempts = Number(el.dataset.lifeosRefocus ?? "0");
+      if (attempts >= 2) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
+      // 用户如果是点到了别处（非本输入框），不抢焦点
+      if (this.lastPointerDown && this.lastPointerDown !== el &&
+          this.lastPointerDown.closest && this.lastPointerDown.closest("input, textarea, [contenteditable='true'], .modal")) {
+        return;
+      }
+      el.dataset.lifeosRefocus = String(attempts + 1);
+      el.focus();
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* ignore */ }
+      }
+    }, 120);
   }
 
   /** 用户是否正在本面板内输入（定时刷新应跳过，避免抢焦点） */
@@ -264,6 +324,79 @@ export class TimelineView extends ItemView {
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
 
+    // 底部：AI 录入
+    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom lifeos-ov-bottom-single" });
+    const aiSec = this.ovSection(bottom, "AI 录入", "lifeos-card-ai");
+    this.renderAiQuickCard(aiSec);
+  }
+
+  /** 概览内的 AI 快速录入 */
+  private renderAiQuickCard(sec: HTMLElement) {
+    if (!this.plugin.ai.isConfigured()) {
+      sec.createEl("div", { cls: "lifeos-placeholder", text: "未配置 AI 接口，请到设置页填写接口地址、API Key 和模型" });
+      return;
+    }
+    const lastAssistant = [...this.aiMessages].reverse().find((m) => m.role === "assistant");
+    if (lastAssistant) {
+      const reply = sec.createDiv({ cls: "lifeos-ai-quick-reply", text: lastAssistant.content });
+      void reply;
+    }
+    if (this.aiPending.length) {
+      const proposal = sec.createDiv({ cls: "lifeos-ai-proposal" });
+      proposal.createEl("div", { cls: "lifeos-ai-proposal-title", text: `待执行操作（${this.aiPending.length}）` });
+      for (const action of this.aiPending) {
+        proposal.createEl("div", { cls: "lifeos-ai-action", text: this.describeAiAction(action) });
+      }
+      const row = proposal.createDiv({ cls: "lifeos-ai-proposal-actions" });
+      const run = row.createEl("button", { text: "执行", cls: "lifeos-btn mod-cta" });
+      run.disabled = this.aiBusy;
+      run.addEventListener("click", () => void this.executeAiActions());
+      row.createEl("button", { text: "取消", cls: "lifeos-btn" }).addEventListener("click", () => {
+        this.aiPending = [];
+        void this.render();
+      });
+    }
+    const row = sec.createDiv({ cls: "lifeos-ai-input-row" });
+    const input = row.createEl("textarea", {
+      cls: "lifeos-ai-input lifeos-ai-input-quick",
+      attr: { placeholder: "说一句话，AI 帮你记成笔记或待办…", rows: "2" },
+    });
+    input.dataset.lifeosFocus = "ov-ai-input";
+    const submit = () => {
+      const text = input.value.trim();
+      if (!text || this.aiBusy) return;
+      input.value = "";
+      void this.sendAiText(text);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    const btn = row.createEl("button", { text: this.aiBusy ? "思考中…" : "发送", cls: "lifeos-btn mod-cta lifeos-ai-send" });
+    btn.disabled = this.aiBusy;
+    btn.addEventListener("click", submit);
+  }
+
+  /** AI 对话+解析（AI 页签与概览共用） */
+  private async sendAiText(text: string): Promise<void> {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    this.aiPending = [];
+    const history = this.aiMessages.slice();
+    this.aiMessages.push({ role: "user", content: text });
+    void this.render();
+    try {
+      const result = await this.plugin.ai.interpret(text, history);
+      this.aiMessages.push({ role: "assistant", content: result.reply });
+      this.aiPending = result.actions;
+    } catch (e: any) {
+      this.aiMessages.push({ role: "assistant", content: `出错了：${e.message}` });
+    } finally {
+      this.aiBusy = false;
+      void this.render();
+    }
   }
 
   /** 概览时间轴：按时段排布今日日程 */
@@ -1410,22 +1543,8 @@ export class TimelineView extends ItemView {
     const send = async () => {
       const text = input.value.trim();
       if (!text || this.aiBusy) return;
-      this.aiBusy = true;
-      this.aiPending = [];
-      const history = this.aiMessages.slice();
-      this.aiMessages.push({ role: "user", content: text });
       input.value = "";
-      void this.render();
-      try {
-        const result = await this.plugin.ai.interpret(text, history);
-        this.aiMessages.push({ role: "assistant", content: result.reply });
-        this.aiPending = result.actions;
-      } catch (e: any) {
-        this.aiMessages.push({ role: "assistant", content: `出错了：${e.message}` });
-      } finally {
-        this.aiBusy = false;
-        void this.render();
-      }
+      await this.sendAiText(text);
     };
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {

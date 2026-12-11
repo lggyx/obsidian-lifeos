@@ -147,7 +147,7 @@ export default class LifeOSPlugin extends Plugin {
     });
     this.addCommand({
       id: "sync-now",
-      name: "同步：双向合并（默认）",
+      name: "同步：按设置的同步模式",
       callback: () => this.doSync(),
     });
     this.addCommand({
@@ -482,7 +482,8 @@ export default class LifeOSPlugin extends Plugin {
    * - push-only 只推本地改动到远端，不拉远端变更
    * - pull-only 只拉远端改动到本地，不推任何东西
    */
-  async doSync(mode: SyncMode = "two-way"): Promise<string | null> {
+  async doSync(mode?: SyncMode): Promise<string | null> {
+    const effectiveMode: SyncMode = mode ?? this.settings.autoSyncMode ?? "two-way";
     if (this.syncing) throw new Error("正在同步中，请稍候");
     if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
 
@@ -494,7 +495,7 @@ export default class LifeOSPlugin extends Plugin {
 
     this.syncing = true;
     try {
-      const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, mode);
+      const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, effectiveMode);
 
       // 保护：远端提交时间晚于本地上次同步时间，提示可能被其他设备更新
       if (plan.remoteCommittedAt && this.settings.lastSyncedAt) {
@@ -520,7 +521,7 @@ export default class LifeOSPlugin extends Plugin {
       }
 
       // 单向模式：只保留该方向的操作
-      if (mode === "push-only") {
+      if (effectiveMode === "push-only") {
         // 只推本地：忽略远端变更拉取与本地移除，冲突交给用户决定用本地覆盖
         plan.pull = [];
         plan.localRemove = [];
@@ -536,7 +537,7 @@ export default class LifeOSPlugin extends Plugin {
           }
           plan.conflicts = [];
         }
-      } else if (mode === "pull-only") {
+      } else if (effectiveMode === "pull-only") {
         // 只拉远端：忽略本地上传与远端删除
         plan.upload = [];
         plan.remoteRemove = [];
@@ -559,7 +560,7 @@ export default class LifeOSPlugin extends Plugin {
         this.openMergeModal();
         return null;
       }
-      return await this.pushPlan(plan, mode === "pull-only");
+      return await this.pushPlan(plan, effectiveMode === "pull-only");
     } catch (e: any) {
       await this.audit("sync", "同步", "", e.message, false).catch(() => {});
       throw e;

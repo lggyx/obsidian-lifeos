@@ -853,3 +853,31 @@
 .lifeos-entry-tl {
   background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-primary)) !important;
 }
+
+/* ===== 概览标签（原侧栏仪表盘并入） ===== */
+.lifeos-ov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.lifeos-ov-grid .lifeos-section {
+  margin-bottom: 0;
+}
+.lifeos-ov-grid .lifeos-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+.lifeos-event-title.is-clickable {
+  cursor: pointer;
+}
+.lifeos-task.is-done {
+  opacity: 0.5;
+}
+
+/* ===== 旧版视图迁移卡片 ===== */
+.lifeos-legacy {
+  padding: 16px;
+}
+.lifeos-legacy h3 {
+  margin-top: 0;
+}

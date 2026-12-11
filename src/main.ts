@@ -85,9 +85,8 @@ export default class LifeOSPlugin extends Plugin {
     this.registerView(VIEW_TYPE_TIMELINE, (leaf) => new TimelineView(leaf, this));
     this.addSettingTab(new LifeOSSettingTab(this.app, this));
 
-    this.addRibbonIcon("layout-dashboard", "打开 LifeOS", () => this.activateView());
-    this.addCommand({ id: "open-dashboard", name: "打开 LifeOS", callback: () => this.activateView() });
-    this.addCommand({ id: "open-timeline", name: "打开时间面板（日/周/月/年视图）", callback: () => this.activateTimeline() });
+    this.addRibbonIcon("layout-dashboard", "打开 LifeOS", () => this.activateTimeline());
+    this.addCommand({ id: "open-dashboard", name: "打开 LifeOS", callback: () => this.activateTimeline() });
     this.addCommand({
       id: "capture-idea",
       name: "快速记录想法",
@@ -117,11 +116,26 @@ export default class LifeOSPlugin extends Plugin {
     });
 
     this.app.workspace.onLayoutReady(() => {
-      this.activateView();
+      this.migrateLegacyView();
+      this.activateTimelineOnce();
       this.restartRefreshTimer();
       this.restartSyncTimer();
       this.startReportScheduler();
     });
+  }
+
+  /** 把旧版侧栏视图统一迁移到完整面板（关闭旧视图，保留用户布局的其他部分） */
+  private migrateLegacyView() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_LIFEOS)) {
+      leaf.detach();
+    }
+  }
+
+  /** 启动时如果没有任何 LifeOS 面板就打开一个（保留原先自动打开的体验） */
+  private activateTimelineOnce() {
+    if (!this.app.workspace.getLeavesOfType(VIEW_TYPE_TIMELINE).length) {
+      void this.activateTimeline();
+    }
   }
 
   onunload() {
@@ -180,19 +194,6 @@ export default class LifeOSPlugin extends Plugin {
     }
     const leaf = workspace.getLeaf(true);
     leaf.setViewState({ type: VIEW_TYPE_TIMELINE, active: true });
-    workspace.revealLeaf(leaf);
-  }
-
-  async activateView() {
-    const { workspace } = this.app;
-    const existing = workspace.getLeavesOfType(VIEW_TYPE_LIFEOS);
-    if (existing.length) {
-      workspace.revealLeaf(existing[0]);
-      return;
-    }
-    // 默认放在左侧文件导航同一栏（目录所在侧边栏）
-    const leaf = workspace.getLeftLeaf(false)!;
-    leaf.setViewState({ type: VIEW_TYPE_LIFEOS, active: true });
     workspace.revealLeaf(leaf);
   }
 
@@ -370,7 +371,7 @@ export default class LifeOSPlugin extends Plugin {
     }
   }
 
-  private openMergeModal() {
+  openMergeModal() {
     if (!this.pendingConflicts.length) return;
     new MergeConflictModal(this.app, this, [...this.pendingConflicts], this.onMergeSave).open();
   }
@@ -477,8 +478,8 @@ export default class LifeOSPlugin extends Plugin {
   }
 
   refreshViews() {
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_LIFEOS)) {
-      (leaf.view as LifeOSView).refresh();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TIMELINE)) {
+      void (leaf.view as TimelineView).refresh();
     }
   }
 

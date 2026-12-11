@@ -3,16 +3,18 @@
 
 import { ItemView, WorkspaceLeaf, Notice } from "obsidian";
 import type LifeOSPlugin from "./main";
-import type { CalendarEvent } from "./google";
+import type { CalendarEvent, TaskItem } from "./google";
 import {
   loadProjects, loadOrgs, loadMeetingNotes, loadReports, loadRecentNotes,
   ProjectInfo,
 } from "./vault-data";
 import { generateReport, ReportKind, reportExists } from "./report";
+import { computeFileChanges, ChangesModal } from "./changes";
 
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
+type Tab = "overview" | "time" | "projects" | "meetings" | "reports";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -30,14 +32,14 @@ export class TimelineView extends ItemView {
   private anchor = new Date();      // 当前锚点日期
   private events: CalendarEvent[] = [];
   private loading = false;
-  private tab: "time" | "projects" | "meetings" | "reports" = "time";
+  private tab: Tab = "overview";
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
   }
 
   getViewType(): string { return VIEW_TYPE_TIMELINE; }
-  getDisplayText(): string { return "LifeOS 时间面板"; }
+  getDisplayText(): string { return "LifeOS"; }
   getIcon(): string { return "layout-dashboard"; }
 
   async onOpen() {
@@ -46,9 +48,10 @@ export class TimelineView extends ItemView {
 
   async onClose() {}
 
-  /** 外部触发刷新 */
-  async refresh(scale?: TimeScale) {
-    if (scale) this.scale = scale;
+  /** 外部触发刷新（可指定标签或时间粒度） */
+  async refresh(opts?: { tab?: Tab; scale?: TimeScale }) {
+    if (opts?.tab) this.tab = opts.tab;
+    if (opts?.scale) this.scale = opts.scale;
     await this.render();
   }
 
@@ -59,6 +62,7 @@ export class TimelineView extends ItemView {
 
     await this.renderChrome(root);
     switch (this.tab) {
+      case "overview": await this.renderOverviewTab(root); break;
       case "time": await this.renderTimeTab(root); break;
       case "projects": await this.renderProjectsTab(root); break;
       case "meetings": await this.renderMeetingsTab(root); break;
@@ -72,9 +76,8 @@ export class TimelineView extends ItemView {
 
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
-    // tabDefs 用元组类型明确化
-    const tabDefs: Array<["time" | "projects" | "meetings" | "reports", string]> = [
-      ["time", "时间"], ["projects", "项目组织"], ["meetings", "会议"], ["reports", "复盘与知识库"],
+    const tabDefs: Array<[Tab, string]> = [
+      ["overview", "概览"], ["time", "时间"], ["projects", "项目组织"], ["meetings", "会议"], ["reports", "复盘与知识库"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -98,6 +101,10 @@ export class TimelineView extends ItemView {
       nav.createEl("button", { text: "‹", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(-1));
       nav.createEl("button", { text: "今天", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => { this.anchor = new Date(); void this.render(); });
       nav.createEl("button", { text: "›", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(1));
+    }
+    if (this.tab === "overview") {
+      const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
+      actions.createEl("button", { text: "刷新", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => void this.render());
     }
   }
 
@@ -131,6 +138,243 @@ export class TimelineView extends ItemView {
     const start = new Date(a.getFullYear(), 0, 1);
     const end = new Date(a.getFullYear() + 1, 0, 1);
     return { start, end, label: `${start.getFullYear()} 年` };
+  }
+
+  // ============ 概览标签（原侧栏仪表盘内容） ============
+  private async renderOverviewTab(root: HTMLElement) {
+    const wrap = root.createDiv({ cls: "lifeos-tl-body lifeos-ov" });
+
+    const now = new Date();
+    const week = ["日", "一", "二", "三", "四", "五", "六"];
+    wrap.createEl("h3", {
+      text: `${now.getMonth() + 1}月${now.getDate()}日 周${week[now.getDay()]}`,
+      cls: "lifeos-tl-heading",
+    });
+
+    const grid = wrap.createDiv({ cls: "lifeos-ov-grid" });
+
+    // 今日聚焦
+    const focus = this.ovSection(grid, "✅ 今日聚焦");
+    const focusList = focus.createDiv({ cls: "lifeos-focus" });
+    for (let i = 0; i < 3; i++) {
+      const item = focusList.createDiv({ cls: "lifeos-focus-item" });
+      item.createEl("input", { type: "text", placeholder: "要做什么？" });
+    }
+
+    // 今日日程
+    const cal = this.ovSection(grid, "📅 今日日程");
+    const calBody = cal.createDiv({ cls: "lifeos-body" });
+    void this.renderTodayEvents(calBody);
+
+    // 待办
+    const tasks = this.ovSection(grid, "☑️ 待办");
+    const taskBody = tasks.createDiv({ cls: "lifeos-body" });
+    void this.renderTasks(taskBody);
+
+    // 收集箱
+    const inbox = this.ovSection(grid, "📥 收集箱");
+    const inboxBody = inbox.createDiv({ cls: "lifeos-body" });
+    try {
+      const folder = this.app.vault.getAbstractFileByPath("07-收集箱/待整理");
+      if (folder && "children" in folder) {
+        const files = (folder as any).children.filter((f: any) => f.name !== ".gitkeep");
+        inboxBody.createEl("span", { cls: "lifeos-inbox-count", text: `${files.length} 个待整理` });
+      } else {
+        inboxBody.createEl("span", { cls: "lifeos-inbox-count", text: "0 个待整理" });
+      }
+    } catch {
+      inboxBody.setText("—");
+    }
+
+    // 快速入口
+    const links = this.ovSection(grid, "🔗 快速入口");
+    const entryGrid = links.createDiv({ cls: "lifeos-grid" });
+    const entries = [
+      { label: "想法速记", icon: "💡", path: "03-记录/想法.md" },
+      { label: "项目索引", icon: "📋", path: "01-项目/_索引.md" },
+      { label: "组织索引", icon: "🏢", path: "02-组织/_索引.md" },
+      { label: "个人档案", icon: "👤", path: "04-档案/身份.md" },
+      { label: "项目库", icon: "📊", path: "01-项目/项目.base" },
+      { label: "时间线", icon: "📅", path: "08-画板/项目时间线.canvas" },
+    ];
+    for (const e of entries) {
+      const btn = entryGrid.createDiv({ cls: "lifeos-entry" });
+      btn.createEl("span", { cls: "lifeos-entry-icon", text: e.icon });
+      btn.createEl("span", { cls: "lifeos-entry-label", text: e.label });
+      btn.addEventListener("click", async () => {
+        await this.app.workspace.openLinkText(e.path, "", false);
+      });
+    }
+
+    // 同步
+    const sync = this.ovSection(grid, "🔄 同步");
+    const syncBody = sync.createDiv({ cls: "lifeos-body" });
+    void this.renderSyncSection(syncBody);
+  }
+
+  /** 概览里的分区卡片 */
+  private ovSection(parent: HTMLElement, title: string): HTMLElement {
+    const sec = parent.createDiv({ cls: "lifeos-section" });
+    sec.createEl("h3", { text: title });
+    return sec;
+  }
+
+  private async renderTodayEvents(container: HTMLElement) {
+    if (!this.plugin.auth.isAuthorized()) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google，请到设置页完成授权" });
+      return;
+    }
+    container.setText("加载中…");
+    try {
+      const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds);
+      container.empty();
+      if (!events.length) {
+        container.createEl("div", { cls: "lifeos-placeholder", text: "今天没有日程 🎉" });
+        return;
+      }
+      for (const ev of events) {
+        const row = container.createDiv({ cls: "lifeos-event" });
+        const time = ev.allDay
+          ? "全天"
+          : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}`;
+        row.createEl("span", { cls: "lifeos-event-time", text: time });
+        const titleEl = row.createEl("span", { cls: "lifeos-event-title", text: ev.title });
+        if (ev.htmlLink) {
+          titleEl.addClass("is-clickable");
+          titleEl.addEventListener("click", () => {
+            const { shell } = require("electron");
+            shell.openExternal(ev.htmlLink);
+          });
+        }
+      }
+    } catch (e: any) {
+      container.setText(`加载失败：${e.message}`);
+    }
+  }
+
+  private async renderTasks(container: HTMLElement) {
+    if (!this.plugin.auth.isAuthorized()) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未授权 Google" });
+      return;
+    }
+    container.setText("加载中…");
+    try {
+      const listId = this.plugin.settings.taskListId || (await this.plugin.tasks.listTaskLists())[0]?.id;
+      if (!listId) {
+        container.setText("（无任务列表）");
+        return;
+      }
+      const tasks = await this.plugin.tasks.openTasks(listId);
+      container.empty();
+      if (!tasks.length) {
+        container.createEl("div", { cls: "lifeos-placeholder", text: "没有待办 ✨" });
+        return;
+      }
+      for (const t of tasks) {
+        const row = container.createDiv({ cls: "lifeos-task" });
+        const cb = row.createEl("input", { type: "checkbox" });
+        cb.checked = t.completed;
+        cb.addEventListener("change", async () => {
+          row.addClass("is-done");
+          try {
+            await this.plugin.tasks.completeTask(listId, t.id);
+            row.remove();
+          } catch {
+            cb.checked = false;
+            row.removeClass("is-done");
+          }
+        });
+        row.createEl("span", { cls: "lifeos-task-title", text: t.title });
+        if (t.due) row.createEl("span", { cls: "lifeos-task-due", text: t.due.slice(0, 10) });
+      }
+    } catch (e: any) {
+      container.setText(`加载失败：${e.message}`);
+    }
+  }
+
+  private async renderSyncSection(container: HTMLElement) {
+    if (!this.plugin.settings.ghToken) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未配置 GitHub token，请到设置页填写" });
+      return;
+    }
+    container.setText("检查中…");
+    try {
+      const remote = await this.plugin.gh.check();
+      if (!remote.reachable) {
+        container.empty();
+        container.createEl("div", { cls: "lifeos-git-dirty", text: `远端不可达：${remote.message}` });
+        return;
+      }
+
+      const localFiles = await this.plugin.tracker.scanWithContents();
+      const remoteSnap = await this.plugin.gh.getSnapshot();
+      let changed = 0;
+      const allPaths = new Set<string>([...localFiles.keys(), ...remoteSnap.files.keys()]);
+      for (const p of allPaths) {
+        const l = localFiles.get(p);
+        const r = remoteSnap.files.get(p);
+        const lSha = l ? this.plugin.tracker.gitBlobSha(l) : null;
+        if (lSha !== (r?.sha ?? null)) changed++;
+      }
+
+      container.empty();
+      const status = container.createDiv({ cls: "lifeos-git-status" });
+      status.createEl("span", {
+        cls: changed ? "lifeos-git-dirty" : "lifeos-git-clean",
+        text: changed ? `${changed} 个文件待同步` : "本地与远端一致 ✓",
+      });
+      if (remote.branchSha) {
+        status.createEl("span", { cls: "lifeos-git-ahead", text: `远端 ${remote.branchSha.slice(0, 7)}` });
+      }
+
+      const actions = container.createDiv({ cls: "lifeos-git-actions" });
+      const syncBtn = actions.createEl("button", { text: "同步到 GitHub", cls: "lifeos-btn" });
+      syncBtn.disabled = this.plugin.syncing;
+      syncBtn.addEventListener("click", async () => {
+        syncBtn.disabled = true;
+        syncBtn.textContent = "同步中…";
+        try {
+          const sha = await this.plugin.doSync();
+          if (this.plugin.pendingConflicts.length) {
+            new Notice(`有 ${this.plugin.pendingConflicts.length} 个冲突待解决`);
+          } else {
+            new Notice(sha ? `同步成功 ${sha.slice(0, 7)}` : "已同步");
+          }
+        } catch (e: any) {
+          new Notice(`同步失败：${e.message}`);
+        }
+        void this.render();
+      });
+      if (this.plugin.pendingConflicts.length) {
+        const resolveBtn = actions.createEl("button", {
+          text: `解决冲突（${this.plugin.pendingConflicts.length}）`,
+          cls: "lifeos-btn mod-warning",
+        });
+        resolveBtn.addEventListener("click", () => this.plugin.openMergeModal());
+      }
+
+      const detailBtn = actions.createEl("button", { text: "查看变更详情", cls: "lifeos-btn" });
+      detailBtn.disabled = this.plugin.syncing;
+      detailBtn.addEventListener("click", async () => {
+        detailBtn.disabled = true;
+        detailBtn.textContent = "对比中…";
+        try {
+          const fileChanges = await computeFileChanges(
+            this.plugin.gh,
+            this.plugin.tracker,
+            this.plugin.settings.lastSyncedCommit || null,
+          );
+          new ChangesModal(this.app, fileChanges).open();
+        } catch (e: any) {
+          new Notice(`获取变更失败：${e.message}`);
+        } finally {
+          detailBtn.disabled = false;
+          detailBtn.textContent = "查看变更详情";
+        }
+      });
+    } catch (e: any) {
+      container.setText(`同步状态失败：${e.message}`);
+    }
   }
 
   // ============ 时间标签 ============

@@ -247,8 +247,22 @@ export class LifeOSSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(syncSection)
-      .setName("自动同步")
-      .setDesc("定时推送本地改动（含远端写操作，谨慎开启）")
+      .setName("同步模式")
+      .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。手动同步与定时同步都遵循此模式，但概览页的三个按钮可临时覆盖。")
+      .addDropdown((d) =>
+        d
+          .addOption("two-way", "双向合并（本地 ↔ 远端）")
+          .addOption("push-only", "只推送（本地 → 远端）")
+          .addOption("pull-only", "只拉取（远端 → 本地）")
+          .setValue(this.plugin.settings.autoSyncMode)
+          .onChange(async (v) => {
+            this.plugin.settings.autoSyncMode = v as "two-way" | "push-only" | "pull-only";
+            await this.plugin.saveSettings();
+          }),
+      );
+    new Setting(syncSection)
+      .setName("定时同步")
+      .setDesc("按下面的间隔和模式自动同步。开启前请确认同步模式符合你的数据流向预期。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.autoSync).onChange(async (v) => {
           this.plugin.settings.autoSync = v;
@@ -257,7 +271,7 @@ export class LifeOSSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(syncSection)
-      .setName("同步间隔")
+      .setName("定时同步间隔")
       .setDesc(`${this.plugin.settings.syncIntervalMinutes} 分钟`)
       .addSlider((s) =>
         s
@@ -268,7 +282,6 @@ export class LifeOSSettingTab extends PluginSettingTab {
             this.plugin.settings.syncIntervalMinutes = v;
             await this.plugin.saveSettings();
             this.plugin.restartSyncTimer();
-            // 更新描述文字
             const desc = syncSection.querySelector(".setting-item:last-child .setting-item-description");
             if (desc) desc.textContent = `${v} 分钟`;
           }),

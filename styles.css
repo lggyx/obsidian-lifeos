@@ -1382,3 +1382,138 @@
   flex: 1 1 auto;
   min-width: 84px;
 }
+
+/* ================= 概览可视化面板（新） ================= */
+.lifeos-ov-greeting { font-size: 1.55em; margin: 2px 0 2px; letter-spacing: .2px; }
+.lifeos-ov-sub { color: var(--text-muted); font-size: .82em; margin: 0 0 16px; }
+
+.lifeos-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.lifeos-stat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  background: var(--background-secondary);
+  overflow: hidden;
+}
+.lifeos-stat-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--text-accent);
+  opacity: .65;
+}
+.lifeos-stat-cal::before { background: #2f7ef0; }
+.lifeos-stat-task::before { background: #e0861a; }
+.lifeos-stat-proj::before { background: var(--text-success, #7fb069); }
+.lifeos-stat-git::before { background: #8b7bf0; }
+.lifeos-stat-label { font-size: .78em; color: var(--text-muted); }
+.lifeos-stat-value { font-size: 1.9em; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lifeos-stat-foot { font-size: .72em; color: var(--text-faint); }
+
+.lifeos-ov-main {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.lifeos-ov-right { display: flex; flex-direction: column; gap: 12px; }
+.lifeos-ov-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+  align-items: start;
+}
+
+/* 分区卡片统一升级 */
+.lifeos-ov .lifeos-section {
+  margin-bottom: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  background: var(--background-secondary);
+  padding: 14px 16px;
+}
+.lifeos-ov .lifeos-section h3 {
+  margin: 0 0 10px;
+  font-size: .9em;
+  font-weight: 650;
+  color: var(--text-muted);
+  letter-spacing: .3px;
+}
+
+/* 时间轴 */
+.lifeos-timeline-list { display: flex; flex-direction: column; gap: 7px; min-height: 130px; }
+.lifeos-ov-event {
+  display: grid;
+  grid-template-columns: 44px 8px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+}
+.lifeos-ov-event-time { font-size: .78em; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.lifeos-ov-event-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-success, #7fb069); }
+.lifeos-ov-event.lifeos-ev-meeting .lifeos-ov-event-dot { background: #2f7ef0; }
+.lifeos-ov-event-title { font-size: .88em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lifeos-ov-event-title.is-clickable { cursor: pointer; }
+.lifeos-ov-event-title.is-clickable:hover { color: var(--interactive-accent); }
+.lifeos-ov-event-dur { font-size: .72em; color: var(--text-faint); }
+
+/* 迷你四象限 */
+.lifeos-mini-quad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.lifeos-mini-quad-cell {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--background-primary);
+  border-left: 3px solid var(--text-muted);
+}
+.lifeos-mini-quad-cell.q-1 { border-left-color: #e5484d; }
+.lifeos-mini-quad-cell.q-2 { border-left-color: #2f7ef0; }
+.lifeos-mini-quad-cell.q-3 { border-left-color: #e0861a; }
+.lifeos-mini-quad-cell.q-4 { border-left-color: #8a90a0; }
+.lifeos-mini-quad-num { font-size: 1.3em; font-weight: 650; font-variant-numeric: tabular-nums; }
+.lifeos-mini-quad-label { font-size: .72em; color: var(--text-muted); }
+.lifeos-mini-quad-inbox { margin-top: 8px; font-size: .76em; color: var(--text-faint); }
+
+/* 仓库近况 */
+.lifeos-repo-body { display: flex; flex-direction: column; gap: 7px; }
+.lifeos-repo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.lifeos-repo-name { font-size: .85em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lifeos-repo-sha { font-size: .72em; color: var(--text-accent); font-family: var(--font-monospace); }
+.lifeos-repo-bar { height: 6px; border-radius: 99px; background: var(--background-modifier-border); overflow: hidden; }
+.lifeos-repo-bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #7fb069, #2f9e6b); transition: width .4s ease; }
+.lifeos-repo-desc { font-size: .75em; color: var(--text-muted); }
+
+/* ================= 移动端概览适配 ================= */
+@media (max-width: 820px) {
+  .lifeos-stat-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .lifeos-stat-card { padding: 11px 12px; }
+  .lifeos-stat-value { font-size: 1.5em; }
+  .lifeos-ov-main, .lifeos-ov-bottom { grid-template-columns: 1fr; gap: 10px; }
+  .lifeos-ov-bottom { margin-top: 10px; }
+  .lifeos-ov .lifeos-section { padding: 12px; }
+  .lifeos-ov-event { grid-template-columns: 40px 8px 1fr; padding: 8px; }
+  .lifeos-ov-event-dur { display: none; }
+  .lifeos-ov-event-title { font-size: .84em; }
+  .lifeos-mini-quad-cell { padding: 9px 10px; min-height: 46px; }
+  .lifeos-mini-quad-num { font-size: 1.4em; }
+}
+@media (max-width: 480px) {
+  .lifeos-stat-grid { gap: 6px; }
+  .lifeos-stat-card { padding: 9px 10px; }
+  .lifeos-stat-label { font-size: .72em; }
+  .lifeos-stat-foot { font-size: .66em; }
+}

@@ -22,6 +22,9 @@ interface LifeOSSettings {
   ghOwner: string;
   ghRepo: string;
   ghBranch: string;
+  /** 定时同步使用的模式：two-way | push-only | pull-only */
+  autoSyncMode: SyncMode;
+  /** 是否允许自动同步（含写操作） */
   autoSync: boolean;
   syncIntervalMinutes: number;
   deviceName: string;
@@ -43,6 +46,7 @@ const DEFAULT_SETTINGS: LifeOSSettings = {
   ghRepo: "life-os",
   ghBranch: "main",
   autoSync: false,
+  autoSyncMode: "two-way",
   syncIntervalMinutes: 30,
   deviceName: "Linux",
   lastSyncedCommit: "",
@@ -607,7 +611,8 @@ export default class LifeOSPlugin extends Plugin {
     if (this.syncTimer) window.clearInterval(this.syncTimer);
     if (!this.settings.autoSync) return;
     this.syncTimer = window.setInterval(() => {
-      this.doSync().catch((e) => {
+      const mode = this.settings.autoSyncMode;
+      this.doSync(mode).catch((e) => {
         console.error("[lifeos] 自动同步失败", e);
         new Notice(`自动同步失败：${e.message}`);
       });

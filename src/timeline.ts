@@ -155,54 +155,58 @@ export class TimelineView extends ItemView {
     return { start, end, label: `${start.getFullYear()} 年` };
   }
 
-  // ============ 概览标签（原侧栏仪表盘内容） ============
+  // ============ 概览：可视化数据面板 ============
   private async renderOverviewTab(root: HTMLElement) {
     const wrap = root.createDiv({ cls: "lifeos-tl-body lifeos-ov" });
-
     const now = new Date();
     const week = ["日", "一", "二", "三", "四", "五", "六"];
-    wrap.createEl("h3", {
-      text: `${now.getMonth() + 1}月${now.getDate()}日 周${week[now.getDay()]}`,
-      cls: "lifeos-tl-heading",
+    wrap.createEl("h2", {
+      text: `${now.getMonth() + 1}月${now.getDate()}日 · 周${week[now.getDay()]}`,
+      cls: "lifeos-ov-greeting",
     });
+    wrap.createEl("p", { cls: "lifeos-ov-sub", text: "你的个人操作系统 · 今日概览" });
 
-    const grid = wrap.createDiv({ cls: "lifeos-ov-grid" });
-
-    // 今日聚焦
-    const focus = this.ovSection(grid, "✅ 今日聚焦");
-    const focusList = focus.createDiv({ cls: "lifeos-focus" });
-    for (let i = 0; i < 3; i++) {
-      const item = focusList.createDiv({ cls: "lifeos-focus-item" });
-      item.createEl("input", { type: "text", placeholder: "要做什么？" });
+    // 顶部统计卡片（先渲染骨架，异步填数据）
+    const stats = wrap.createDiv({ cls: "lifeos-stat-grid" });
+    const statDefs: Array<[string, string, string]> = [
+      ["日程", "lifeos-stat-cal", "—"],
+      ["待办", "lifeos-stat-task", "—"],
+      ["进行中项目", "lifeos-stat-proj", "—"],
+      ["仓库变更", "lifeos-stat-git", "—"],
+    ];
+    const statEls: Record<string, HTMLElement> = {};
+    for (const [label, cls, value] of statDefs) {
+      const card = stats.createDiv({ cls: `lifeos-stat-card ${cls}` });
+      card.createEl("span", { cls: "lifeos-stat-label", text: label });
+      statEls[cls] = card.createEl("strong", { cls: "lifeos-stat-value", text: value });
+      card.createEl("span", { cls: "lifeos-stat-foot", text: "加载中…" });
     }
 
-    // 今日日程
-    const cal = this.ovSection(grid, "📅 今日日程");
-    const calBody = cal.createDiv({ cls: "lifeos-body" });
-    void this.renderTodayEvents(calBody);
+    // 主体两列
+    const main = wrap.createDiv({ cls: "lifeos-ov-main" });
 
-    // 待办
-    const tasks = this.ovSection(grid, "☑️ 待办");
-    const taskBody = tasks.createDiv({ cls: "lifeos-body" });
-    void this.renderTasks(taskBody);
+    // 左列：今日时间轴
+    const timeline = this.ovSection(main, "今日时间轴", "lifeos-card-timeline");
+    const timelineBody = timeline.createDiv({ cls: "lifeos-timeline-list" });
+    void this.renderOverviewTimeline(timelineBody, statEls["lifeos-stat-cal"]);
 
-    // 收集箱
-    const inbox = this.ovSection(grid, "📥 收集箱");
-    const inboxBody = inbox.createDiv({ cls: "lifeos-body" });
-    try {
-      const folder = this.app.vault.getAbstractFileByPath("07-收集箱/待整理");
-      if (folder && "children" in folder) {
-        const files = (folder as any).children.filter((f: any) => f.name !== ".gitkeep");
-        inboxBody.createEl("span", { cls: "lifeos-inbox-count", text: `${files.length} 个待整理` });
-      } else {
-        inboxBody.createEl("span", { cls: "lifeos-inbox-count", text: "0 个待整理" });
-      }
-    } catch {
-      inboxBody.setText("—");
-    }
+    // 右列：待办四象限迷你 + 仓库近况
+    const right = main.createDiv({ cls: "lifeos-ov-right" });
 
-    // 快速入口
-    const links = this.ovSection(grid, "🔗 快速入口");
+    const quad = this.ovSection(right, "待办优先级", "lifeos-card-quad");
+    const quadBody = quad.createDiv({ cls: "lifeos-mini-quad" });
+    void this.renderMiniQuadrants(quadBody, statEls["lifeos-stat-task"]);
+
+    const repo = this.ovSection(right, "仓库近况", "lifeos-card-repo");
+    const repoBody = repo.createDiv({ cls: "lifeos-repo-body" });
+    void this.renderRepoOverview(repoBody, statEls["lifeos-stat-git"]);
+
+    // 项目统计（异步）
+    void this.fillProjectStat(statEls["lifeos-stat-proj"]);
+
+    // 底部：快速入口 + 速记
+    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom" });
+    const links = this.ovSection(bottom, "快速入口", "lifeos-card-links");
     const entryGrid = links.createDiv({ cls: "lifeos-grid" });
     const entries = [
       { label: "想法速记", icon: "💡", path: "03-记录/想法.md" },
@@ -221,20 +225,202 @@ export class TimelineView extends ItemView {
       });
     }
 
-    // 速记（原复盘页签迁入：单行快速记录 + 多行速记本）
-    const scratch = this.ovSection(grid, "✏️ 速记");
-    scratch.addClass("lifeos-ov-wide");
+    const scratch = this.ovSection(bottom, "速记", "lifeos-card-scratch");
     void this.renderScratchpad(scratch);
+  }
 
-    // 同步
-    const sync = this.ovSection(grid, "🔄 同步");
-    const syncBody = sync.createDiv({ cls: "lifeos-body" });
-    void this.renderSyncSection(syncBody);
+  /** 概览时间轴：按时段排布今日日程 */
+  private async renderOverviewTimeline(container: HTMLElement, statEl: HTMLElement) {
+    if (!this.plugin.hasGoogleData()) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未连接 Google 数据" });
+      statEl.setText("—");
+      return;
+    }
+    container.createEl("div", { cls: "lifeos-placeholder", text: "加载中…" });
+    try {
+      const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds, this.forceNext);
+      container.empty();
+      const totalMin = events.reduce((s, e) => s + Math.max(0, (e.end.getTime() - e.start.getTime()) / 60000), 0);
+      statEl.setText(String(events.length));
+      const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
+      if (foot) foot.setText(`${(totalMin / 60).toFixed(1)} 小时`);
+      if (!events.length) {
+        container.createEl("div", { cls: "lifeos-placeholder", text: "今天没有日程，保持专注 ✨" });
+        return;
+      }
+      for (const ev of events) {
+        const row = container.createDiv({ cls: `lifeos-ov-event ${this.eventColor(ev)}` });
+        const time = ev.allDay
+          ? "全天"
+          : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}`;
+        row.createEl("span", { cls: "lifeos-ov-event-time", text: time });
+        const dot = row.createEl("span", { cls: "lifeos-ov-event-dot" });
+        void dot;
+        const title = row.createEl("span", { cls: "lifeos-ov-event-title", text: ev.title });
+        if (ev.htmlLink) {
+          title.addClass("is-clickable");
+          title.addEventListener("click", () => this.openExternal(ev.htmlLink!));
+        }
+        if (!ev.allDay) {
+          row.createEl("span", {
+            cls: "lifeos-ov-event-dur",
+            text: `${Math.max(1, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000))}min`,
+          });
+        }
+      }
+    } catch (e: any) {
+      container.empty();
+      container.createEl("div", { cls: "lifeos-placeholder", text: `加载失败：${e.message}` });
+    }
+  }
+
+  /** 概览四象限迷你视图 */
+  private async renderMiniQuadrants(container: HTMLElement, statEl: HTMLElement) {
+    if (!this.plugin.hasGoogleData()) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未连接 Google 数据" });
+      return;
+    }
+    try {
+      const listId = this.plugin.settings.taskListId || (await this.plugin.tasks.listTaskLists())[0]?.id;
+      const tasks = listId ? await this.plugin.tasks.openTasks(listId, this.forceNext) : [];
+      statEl.setText(String(tasks.length));
+      const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
+      if (foot) foot.setText(listId ? "待完成" : "无任务列表");
+      const groups: Array<[string, string]> = [["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"]];
+      const counts = new Map<string, number>();
+      for (const t of tasks) {
+        const q = this.plugin.settings.taskQuadrants[t.id] ?? "inbox";
+        counts.set(q, (counts.get(q) ?? 0) + 1);
+      }
+      if (!tasks.length) {
+        container.createEl("div", { cls: "lifeos-placeholder", text: "没有待办 ✨" });
+        return;
+      }
+      const grid = container.createDiv({ cls: "lifeos-mini-quad-grid" });
+      for (const [q, label] of groups) {
+        const cell = grid.createDiv({ cls: `lifeos-mini-quad-cell q-${q}` });
+        cell.createEl("span", { cls: "lifeos-mini-quad-num", text: String(counts.get(q) ?? 0) });
+        cell.createEl("span", { cls: "lifeos-mini-quad-label", text: label });
+      }
+      const inboxN = counts.get("inbox") ?? 0;
+      container.createEl("div", {
+        cls: "lifeos-mini-quad-inbox",
+        text: `未分类 ${inboxN} 项 · 到「待办」页归类`,
+      });
+    } catch (e: any) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: `加载失败：${e.message}` });
+    }
+  }
+
+  /** 概览仓库近况 */
+  private async renderRepoOverview(container: HTMLElement, statEl: HTMLElement) {
+    if (!this.plugin.settings.ghToken) {
+      container.createEl("div", { cls: "lifeos-placeholder", text: "未配置 GitHub token" });
+      statEl.setText("—");
+      return;
+    }
+    container.createEl("div", { cls: "lifeos-placeholder", text: "检查中…" });
+    try {
+      const remote = await this.plugin.gh.check();
+      if (!remote.reachable) {
+        container.empty();
+        container.createEl("div", { cls: "lifeos-git-dirty", text: `远端不可达：${remote.message}` });
+        statEl.setText("!");
+        return;
+      }
+      const local = await this.plugin.tracker.scanWithContents();
+      const remoteSnap = await this.plugin.gh.getSnapshot();
+      let changed = 0;
+      const paths = new Set<string>([...local.keys(), ...remoteSnap.files.keys()]);
+      for (const p of paths) {
+        const l = local.get(p);
+        const r = remoteSnap.files.get(p);
+        const lSha = l ? this.plugin.tracker.gitBlobSha(l) : null;
+        if (lSha !== (r?.sha ?? null)) changed++;
+      }
+      statEl.setText(String(changed));
+      const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
+      if (foot) foot.setText(changed ? `${changed} 个文件差异` : "已同步");
+      container.empty();
+      const head = container.createDiv({ cls: "lifeos-repo-head" });
+      head.createEl("span", { cls: "lifeos-repo-name", text: `${this.plugin.settings.ghOwner}/${this.plugin.settings.ghRepo}` });
+      head.createEl("span", { cls: remote.branchSha ? "lifeos-repo-sha" : "", text: remote.branchSha?.slice(0, 7) ?? "—" });
+      const bar = container.createDiv({ cls: "lifeos-repo-bar" });
+      const synced = paths.size - changed;
+      const pct = paths.size ? Math.round((synced / paths.size) * 100) : 100;
+      bar.createDiv({ cls: "lifeos-repo-bar-fill", attr: { style: `width:${pct}%` } });
+      container.createEl("span", { cls: "lifeos-repo-desc", text: `${synced}/${paths.size} 个文件一致` });
+      // 同步按钮收进仓库卡片
+      const actions = container.createDiv({ cls: "lifeos-git-actions lifeos-git-actions-modes" });
+      const mk = (text: string, mode: "two-way" | "push-only" | "pull-only") => {
+        const btn = actions.createEl("button", { text, cls: "lifeos-btn" });
+        btn.disabled = this.plugin.syncing;
+        btn.addEventListener("click", () => void this.runSyncButton(btn, mode, text));
+      };
+      mk("双向同步", "two-way");
+      mk("只推送", "push-only");
+      mk("只拉取", "pull-only");
+      if (this.plugin.pendingConflicts.length) {
+        const resolve = actions.createEl("button", {
+          text: `解决冲突（${this.plugin.pendingConflicts.length}）`,
+          cls: "lifeos-btn mod-warning",
+        });
+        resolve.addEventListener("click", () => this.plugin.openMergeModal());
+      }
+      const detail = actions.createEl("button", { text: "变更详情", cls: "lifeos-btn" });
+      detail.addEventListener("click", async () => {
+        detail.disabled = true;
+        try {
+          const changes = await computeFileChanges(
+            this.plugin.gh,
+            this.plugin.tracker,
+            this.plugin.settings.lastSyncedCommit || null,
+          );
+          new ChangesModal(this.app, changes).open();
+        } catch (e: any) {
+          new Notice(`获取变更失败：${e.message}`);
+        } finally {
+          detail.disabled = false;
+        }
+      });
+    } catch (e: any) {
+      container.empty();
+      container.createEl("div", { cls: "lifeos-placeholder", text: `检查失败：${e.message}` });
+      statEl.setText("!");
+    }
+  }
+
+  private async runSyncButton(btn: HTMLButtonElement, mode: "two-way" | "push-only" | "pull-only", label: string) {
+    btn.disabled = true;
+    btn.textContent = "处理中…";
+    try {
+      const sha = await this.plugin.doSync(mode);
+      if (this.plugin.pendingConflicts.length) {
+        new Notice(`有 ${this.plugin.pendingConflicts.length} 个冲突待解决`);
+      } else {
+        new Notice(sha ? `${label}成功 ${sha.slice(0, 7)}` : `${label}完成`, 5000);
+      }
+    } catch (e: any) {
+      new Notice(`${label}失败：${e.message}`);
+    }
+    void this.render();
+  }
+
+  private async fillProjectStat(statEl: HTMLElement) {
+    try {
+      const projects = await loadProjects(this.app);
+      const active = projects.filter((p) => p.status === "active").length;
+      statEl.setText(String(active));
+      const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
+      if (foot) foot.setText(`共 ${projects.length} 个项目`);
+    } catch {
+      statEl.setText("—");
+    }
   }
 
   /** 概览里的分区卡片 */
-  private ovSection(parent: HTMLElement, title: string): HTMLElement {
-    const sec = parent.createDiv({ cls: "lifeos-section" });
+  private ovSection(parent: HTMLElement, title: string, extraCls = ""): HTMLElement {
+    const sec = parent.createDiv({ cls: `lifeos-section ${extraCls}`.trim() });
     sec.createEl("h3", { text: title });
     return sec;
   }

@@ -1224,3 +1224,151 @@
 .lifeos-ov-wide {
   grid-column: 1 / -1;
 }
+
+/* ================= 移动端适配 ================= */
+/* 使用 Obsidian 的 is-mobile 类 + 窄屏断点，桌面不受影响 */
+@media (max-width: 820px) {
+  .lifeos-timeline {
+    padding: 10px 12px 28px;
+  }
+  .lifeos-tl-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--background-primary);
+    padding: 8px 0;
+    margin-bottom: 8px;
+  }
+  /* 页签横向滚动，不换行挤压 */
+  .lifeos-tl-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .lifeos-tl-tabs::-webkit-scrollbar { display: none; }
+  .lifeos-tl-tab {
+    flex: 0 0 auto;
+    padding: 8px 14px;
+    font-size: 14px;
+    min-height: 40px;
+  }
+  .lifeos-tl-scales {
+    justify-content: space-between;
+  }
+  .lifeos-tl-scale {
+    flex: 1;
+    padding: 8px 0;
+    min-height: 38px;
+  }
+  .lifeos-tl-nav, .lifeos-tl-navbtn {
+    min-height: 38px;
+  }
+  .lifeos-tl-nav {
+    justify-content: center;
+  }
+  .lifeos-tl-navbtn {
+    flex: 1;
+    padding: 6px 10px;
+  }
+  .lifeos-tl-heading { font-size: 1.05em; }
+
+  /* 概览：单列卡片 */
+  .lifeos-ov-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .lifeos-ov-wide { grid-column: auto; }
+  .lifeos-ov-grid .lifeos-section { padding: 12px; }
+  .lifeos-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .lifeos-entry {
+    min-height: 62px;
+    padding: 8px 2px;
+  }
+  .lifeos-entry-label { font-size: 0.72em; }
+  .lifeos-task { padding: 6px 0; }
+  .lifeos-task input[type="checkbox"] { width: 18px; height: 18px; }
+
+  /* 速记输入更大，便于触屏 */
+  .lifeos-tl-idea { flex-direction: column; }
+  .lifeos-tl-idea input { width: 100%; min-height: 40px; }
+  .lifeos-tl-idea button { min-height: 40px; }
+  .lifeos-pad-input { min-height: 140px; font-size: 15px; }
+  .lifeos-pad-foot { flex-wrap: wrap; }
+
+  /* 四象限：单列堆叠，未分类折叠高度 */
+  .lifeos-quad-layout { grid-template-columns: 1fr; gap: 10px; }
+  .lifeos-quad-matrix { grid-template-columns: 1fr; gap: 10px; }
+  .lifeos-quad-col, .lifeos-quad-inbox { min-height: 0; }
+  .lifeos-quad-zone, .lifeos-quad-inbox .lifeos-quad-zone { max-height: 260px; }
+  .lifeos-qcard { padding: 10px 12px; min-height: 48px; }
+  .lifeos-qcheck { width: 22px; height: 22px; }
+
+  /* 周视图：7 列在窄屏改为横向滚动 */
+  .lifeos-tl-weekgrid {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 8px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .lifeos-tl-weekcol {
+    flex: 0 0 132px;
+    min-height: 200px;
+  }
+  .lifeos-tl-weekblock { font-size: 0.82em; padding: 5px 7px; }
+
+  /* 月视图：格子压缩但可点 */
+  .lifeos-tl-monthgrid { gap: 2px; }
+  .lifeos-tl-monthhead { font-size: 0.7em; padding: 3px 0; }
+  .lifeos-tl-monthcell {
+    min-height: 62px;
+    padding: 3px;
+    font-size: 0.72em;
+  }
+  .lifeos-tl-monthevent { font-size: 0.68em; padding: 2px 3px; }
+  .lifeos-tl-monthmore { font-size: 0.65em; }
+
+  /* 年视图热力图：横向滚动 */
+  .lifeos-tl-yeargrid {
+    display: flex;
+    overflow-x: auto;
+    gap: 5px;
+    padding-bottom: 8px;
+  }
+  .lifeos-tl-yearcol { flex: 0 0 28px; }
+  .lifeos-tl-yearcell { height: 12px; }
+
+  /* 甘特图：轨道横向滚动，标签固定 */
+  .lifeos-gantt { overflow-x: auto; }
+  .lifeos-gantt-row { grid-template-columns: 130px minmax(400px, 1fr); min-width: 530px; }
+  .lifeos-gantt-label { font-size: 0.78em; padding: 4px 6px; }
+  .lifeos-gantt-toggle { font-size: 0.7em; padding: 1px 4px; }
+
+  /* 画板/项目卡片单列 */
+  .lifeos-canvas-grid, .lifeos-tl-projgrid {
+    grid-template-columns: 1fr;
+  }
+  .lifeos-canvas-preview { max-width: 100%; }
+  .lifeos-canvas-card { padding: 8px; }
+  .lifeos-diff-grid { grid-template-columns: 1fr; }
+  .lifeos-changes-modal .modal { width: 96vw; }
+  .lifeos-merge-modal .modal { width: 96vw; }
+  .lifeos-merge-grid { grid-template-columns: 1fr; }
+}
+
+/* 更窄屏幕（手机竖屏）微调 */
+@media (max-width: 480px) {
+  .lifeos-timeline { padding: 8px 8px 24px; }
+  .lifeos-tl-tab { padding: 8px 11px; font-size: 13px; }
+  .lifeos-tl-heading { margin: 2px 0 8px; }
+  .lifeos-tl-summary { flex-wrap: wrap; gap: 8px; font-size: 0.8em; }
+  .lifeos-tl-monthcell { min-height: 56px; }
+  .lifeos-tl-weekcol { flex-basis: 120px; }
+  .lifeos-qcard-title { font-size: 0.86em; }
+}

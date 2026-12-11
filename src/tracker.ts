@@ -5,6 +5,24 @@ import * as path from "path";
 // 变更追踪：用「上次同步快照」对比当前文件，计算新增/修改/删除
 // 快照存在插件目录下的 snapshot.json（被 .gitignore 排除）
 
+/**
+ * git 风格的 glob 匹配：* 匹配单段内任意字符（不跨 /）。
+ * 例如 "06-附件/视频/*.mp4" 匹配 "06-附件/视频/a.mp4"，不匹配 "06-附件/视频/子/a.mp4"。
+ * "*.log"（无斜杠）匹配任意目录下的 .log 文件（git 的无斜杠规则按文件名匹配）。
+ */
+function globMatch(rel: string, rule: string): boolean {
+  const pattern = rule.split("/").map(escapeSeg).join("/");
+  const re = new RegExp("^" + pattern + "$");
+  if (rule.includes("/")) return re.test(rel);
+  // 无斜杠：只匹配文件名部分
+  return rel.split("/").some((seg) => re.test(seg));
+}
+
+/** 转义路径段中的正则特殊字符，* 除外（* 转成 [^/]*） */
+function escapeSeg(seg: string): string {
+  return seg.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[^/]*");
+}
+
 interface Snapshot {
   // path -> sha1(content)
   files: Record<string, string>;
@@ -17,7 +35,8 @@ export interface Changes {
 
 const DEFAULT_IGNORES = [
   ".git/",
-  ".obsidian/workspace",
+  ".obsidian/workspace.json",
+  ".obsidian/workspace-mobile.json",
   ".obsidian/cache/",
   ".trash/",
   "node_modules/",
@@ -109,8 +128,13 @@ export class ChangeTracker {
     for (const p of patterns) {
       if (p.endsWith("/")) {
         if (rel.startsWith(p)) return true;
-      } else if (rel === p || rel.startsWith(p)) {
-        return true;
+      } else if (p.endsWith("/*")) {
+        // 目录通配：匹配该目录下的直接子项（与 git 的 dir/* 一致）
+        const dir = p.slice(0, -2);
+        if (rel.startsWith(dir + "/") && !rel.slice(dir.length + 1).includes("/")) return true;
+      } else {
+        // 精确路径或目录前缀（带 / 边界，避免 workspace.json 误伤 workspace-mobile.json）
+        if (rel === p || rel.startsWith(p + "/")) return true;
       }
     }
     // 用户 .gitignore 的简化规则
@@ -138,17 +162,15 @@ export class ChangeTracker {
   }
 
   private matchGitignore(rel: string, rule: string): boolean {
+    // 目录规则（以 / 结尾）：匹配该目录下所有内容
     if (rule.endsWith("/")) {
       return rel.startsWith(rule) || rel.includes("/" + rule);
     }
-    if (rule.startsWith("*.")) {
-      return rel.endsWith(rule.slice(1));
-    }
+    // 通配符规则（含 *）：按 git 语义匹配路径段
     if (rule.includes("*")) {
-      // 简单通配：把 * 转成 .*
-      const re = new RegExp("^" + rule.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$");
-      return re.test(rel);
+      return globMatch(rel, rule);
     }
+    // 精确路径：匹配文件本身；若该路径是目录（扫描目录时不会进来，但保险起见）也匹配其子项
     return rel === rule || rel.startsWith(rule + "/");
   }
 

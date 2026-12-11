@@ -41,7 +41,7 @@ npm run build
 - `manifest.json`
 - `styles.css`
 
-在 Obsidian 的“设置 → 第三方插件”中启用 LifeOS。首次加载会打开右侧 LifeOS 面板，也可以通过功能区图标或“打开 LifeOS”命令打开。
+首次加载时仪表盘会打开在左侧边栏（与文件导航同一栏），也可以通过功能区图标或“打开 LifeOS”命令打开，之后可自由拖动到任意位置。
 
 仓库的 `npm run deploy` 是作者机器上的快捷部署命令，会构建并复制到固定的本地 vault，然后调用本机 Obsidian CLI 重载插件。其他环境请修改 `package.json` 中的 vault 路径后再使用。
 
@@ -89,7 +89,7 @@ npm run build
 
 ### 同步范围与限制
 
-插件内置忽略 `.git/`、`node_modules/`、收集箱、部分 Obsidian 工作区文件、同步快照以及所有插件的 `data.json`。大于 10 MB 的文件会跳过。插件还简化支持 vault 根目录 `.gitignore` 中的精确路径、目录前缀、`*.ext` 等规则，不兼容完整 Git 语义，也不支持否定规则。默认不会同步收集箱 `07-收集箱/`。
+插件内置忽略 `.git/`、`node_modules/`、收集箱、Obsidian 工作区文件（`workspace.json` / `workspace-mobile.json`）、缓存、同步快照以及所有插件的 `data.json`。大于 10 MB 的文件会跳过。插件支持 vault 根目录 `.gitignore` 中与 git 语义一致的规则：精确路径、目录规则（`dir/`）、`dir/*` 目录直配、`*.ext` 文件名通配（匹配任意目录下的同名后缀）、`dir/*.ext` 限定目录的通配。不支持否定规则（`!`）和 `**` 双星通配。默认不会同步收集箱 `07-收集箱/`。
 
 行级三方合并仅支持纯文本文件（`.md`、`.txt`、`.canvas`、`.base`、`.json` 等）；二进制文件冲突时只能整体选择一侧。
 

@@ -117,7 +117,8 @@ export default class LifeOSPlugin extends Plugin {
       workspace.revealLeaf(existing[0]);
       return;
     }
-    const leaf = workspace.getRightLeaf(false)!;
+    // 默认放在左侧文件导航同一栏（目录所在侧边栏）
+    const leaf = workspace.getLeftLeaf(false)!;
     leaf.setViewState({ type: VIEW_TYPE_LIFEOS, active: true });
     workspace.revealLeaf(leaf);
   }

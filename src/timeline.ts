@@ -28,7 +28,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export class TimelineView extends ItemView {
-  private scale: TimeScale = "week";
+  private scale: TimeScale = "month";
   private anchor = new Date();      // 当前锚点日期
   private events: CalendarEvent[] = [];
   private loading = false;

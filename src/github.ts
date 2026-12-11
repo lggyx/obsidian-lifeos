@@ -1,6 +1,9 @@
 // GitHub API 同步：不使用本地 git 命令，全部走 REST API
 // 文档：https://docs.github.com/en/rest/git/trees
 // v2：支持基准 commit 快照、远端文件拉取、原子 ref 更新和强制覆盖（带备份）
+// 使用 Obsidian requestUrl（桌面/移动通用，绕过 CORS）
+
+import { requestUrl } from "obsidian";
 
 export interface GHConfig {
   token: string;          // PAT（fine-grained，需要 Contents 读写）
@@ -37,7 +40,8 @@ export class GitHubSync {
   constructor(private cfg: GHConfig) {}
 
   private async api(method: string, path: string, body?: any): Promise<any> {
-    const res = await fetch(`https://api.github.com${path}`, {
+    const res = await requestUrl({
+      url: `https://api.github.com${path}`,
       method,
       headers: {
         Authorization: `Bearer ${this.cfg.token}`,
@@ -46,11 +50,12 @@ export class GitHubSync {
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
+      throw: false,
     });
-    const text = await res.text();
+    const text = res.text ?? "";
     let data: any = {};
     try { data = text ? JSON.parse(text) : {}; } catch { /* ignore */ }
-    if (!res.ok) {
+    if (res.status < 200 || res.status >= 300) {
       const err = new Error(`GitHub ${res.status}: ${data.message ?? text.slice(0, 200)}`) as any;
       err.status = res.status;
       throw err;

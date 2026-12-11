@@ -1,8 +1,4 @@
-import { Notice } from "obsidian";
-import * as http from "http";
-import * as https from "https";
-import { exec } from "child_process";
-import { URL } from "url";
+import { Notice, Platform, requestUrl } from "obsidian";
 import type { GoogleCache } from "./cache";
 
 // 默认 token 存储 key（localStorage，不写入 vault）
@@ -16,10 +12,12 @@ interface ProxyFetchResult {
 }
 
 async function getProxyUrl(): Promise<string | null> {
-  // 优先环境变量；Obsidian 桌面启动时通常不带 shell 的代理变量，回退读 GNOME 设置
+  // 仅桌面端可用：环境变量优先，回退 GNOME 设置
+  if (!Platform.isDesktopApp) return null;
   const env = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   if (env) return env;
   try {
+    const { exec } = require("child_process");
     const mode = await new Promise<string>((resolve) =>
       exec("gsettings get org.gnome.system.proxy mode", (e: any, out: string) => resolve(e ? "" : out.trim())),
     );
@@ -43,6 +41,9 @@ async function proxyFetch(
   url: string,
   init?: { method?: string; body?: string; headers?: Record<string, string> },
 ): Promise<ProxyFetchResult> {
+  // 仅桌面端调用；移动端走 httpJson 的 requestUrl 分支
+  const http = require("http");
+  const https = require("https");
   const envProxy = await getProxyUrl();
   const target = new URL(url);
 
@@ -57,9 +58,9 @@ async function proxyFetch(
           headers: init?.headers ?? {},
           ...(socket ? { socket, agent: false } : {}),
         },
-        (res) => {
+        (res: any) => {
           let data = "";
-          res.on("data", (c) => (data += c));
+          res.on("data", (c: any) => (data += c));
           res.on("end", () => resolve({
             ok: (res.statusCode ?? 500) >= 200 && (res.statusCode ?? 500) < 300,
             status: res.statusCode ?? 0,
@@ -86,7 +87,7 @@ async function proxyFetch(
       path: `${target.hostname}:443`,
       timeout: 10_000,
     });
-    connect.on("connect", (res, socket) => {
+    connect.on("connect", (res: any, socket: any) => {
       if (res.statusCode === 200) doRequest(socket);
       else reject(new Error(`代理 CONNECT 失败 HTTP ${res.statusCode}`));
     });
@@ -94,6 +95,27 @@ async function proxyFetch(
     connect.on("timeout", () => { connect.destroy(new Error("代理连接超时")); });
     connect.end();
   });
+}
+
+/** 统一的 HTTP JSON 请求：桌面走代理，移动端走 requestUrl */
+async function httpJson(
+  url: string,
+  init?: { method?: string; body?: string; headers?: Record<string, string> },
+): Promise<{ ok: boolean; status: number; data: any }> {
+  if (Platform.isDesktopApp) {
+    const res = await proxyFetch(url, init);
+    return { ok: res.ok, status: res.status, data: await res.json() };
+  }
+  const res = await requestUrl({
+    url,
+    method: init?.method ?? "GET",
+    headers: init?.headers,
+    body: init?.body,
+    throw: false,
+  });
+  let data: any = {};
+  try { data = res.text ? JSON.parse(res.text) : {}; } catch { /* ignore */ }
+  return { ok: res.status >= 200 && res.status < 300, status: res.status, data };
 }
 
 export interface CalendarEvent {
@@ -167,6 +189,10 @@ export class GoogleAuth {
 
   /** 启动 OAuth 流程：打开浏览器 → 本地回调拿 code → 换 token */
   async authorize(): Promise<void> {
+    if (!Platform.isDesktopApp) {
+      new Notice("移动端不支持 Google 授权，请在桌面端完成授权");
+      throw new Error("移动端不支持 Google OAuth（需要本地回调服务器）");
+    }
     const clientId = this.getClientId();
     const clientSecret = this.getClientSecret();
     if (!clientId || !clientSecret) {
@@ -174,7 +200,8 @@ export class GoogleAuth {
       throw new Error("missing client credentials");
     }
 
-    // 起本地 HTTP 回调
+    // 起本地 HTTP 回调（仅桌面端）
+    const http = require("http");
     const server = http.createServer();
     const port = await new Promise<number>((resolve) => {
       server.listen(0, "127.0.0.1", () => {
@@ -198,7 +225,7 @@ export class GoogleAuth {
         reject(new Error("OAuth 超时（120 秒未完成授权）"));
       }, 120_000);
 
-      server.on("request", (req, res) => {
+      server.on("request", (req: any, res: any) => {
         const url = new URL(req.url ?? "/", redirectUri);
         const code = url.searchParams.get("code");
         if (code) {
@@ -218,8 +245,8 @@ export class GoogleAuth {
       shell.openExternal(authUrl);
     });
 
-    // code → token（走系统代理的 fetch）
-    const tokenRes = await proxyFetch("https://oauth2.googleapis.com/token", {
+    // code → token
+    const tokenRes = await httpJson("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -230,7 +257,7 @@ export class GoogleAuth {
         grant_type: "authorization_code",
       }).toString(),
     });
-    const data = await tokenRes.json();
+    const data = tokenRes.data;
     if (!tokenRes.ok) {
       throw new Error(`换取 token 失败: ${data.error_description ?? data.error}`);
     }
@@ -249,8 +276,8 @@ export class GoogleAuth {
     if (token.expiresAt - Date.now() > 60_000) {
       return token.accessToken;
     }
-    // 刷新（走系统代理）
-    const res = await proxyFetch("https://oauth2.googleapis.com/token", {
+    // 刷新
+    const res = await httpJson("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -260,7 +287,7 @@ export class GoogleAuth {
         grant_type: "refresh_token",
       }).toString(),
     });
-    const data = await res.json();
+    const data = res.data;
     if (!res.ok) {
       this.clear();
       throw new Error(`刷新 token 失败，请重新授权: ${data.error}`);
@@ -357,10 +384,9 @@ export class GoogleCalendar {
 
   private async api(url: string): Promise<any> {
     const token = await this.auth.getAccessToken();
-    const res = await proxyFetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message ?? `API ${res.status}`);
-    return data;
+    const res = await httpJson(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(res.data.error?.message ?? `API ${res.status}`);
+    return res.data;
   }
 }
 
@@ -401,7 +427,7 @@ export class GoogleTasks {
     const original = await this.api(
       `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
     );
-    const res = await proxyFetch(
+    const res = await httpJson(
       `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
       {
         method: "PUT",
@@ -419,9 +445,8 @@ export class GoogleTasks {
 
   private async api(url: string): Promise<any> {
     const token = await this.auth.getAccessToken();
-    const res = await proxyFetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message ?? `API ${res.status}`);
-    return data;
+    const res = await httpJson(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(res.data.error?.message ?? `API ${res.status}`);
+    return res.data;
   }
 }

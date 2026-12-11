@@ -1,7 +1,7 @@
 // 时间面板：全屏可视化视图（日/周/月/年 + 项目组织 + 会议 + 复盘知识库）
 // 数据来源：Google 日历 + vault frontmatter，全部只读聚合（生成报告除外）
 
-import { ItemView, WorkspaceLeaf, Notice } from "obsidian";
+import { ItemView, WorkspaceLeaf, Notice, Platform } from "obsidian";
 import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
 import { eventOverlapsDay, eventOverlapsRange } from "./google";
@@ -258,10 +258,7 @@ export class TimelineView extends ItemView {
         const titleEl = row.createEl("span", { cls: "lifeos-event-title", text: ev.title });
         if (ev.htmlLink) {
           titleEl.addClass("is-clickable");
-          titleEl.addEventListener("click", () => {
-            const { shell } = require("electron");
-            shell.openExternal(ev.htmlLink);
-          });
+          titleEl.addEventListener("click", () => this.openExternal(ev.htmlLink!));
         }
       }
     } catch (e: any) {
@@ -625,10 +622,19 @@ export class TimelineView extends ItemView {
   }
 
   private openEvent(ev: CalendarEvent) {
-    if (ev.htmlLink) {
-      const { shell } = require("electron");
-      shell.openExternal(ev.htmlLink);
-    }
+    if (ev.htmlLink) this.openExternal(ev.htmlLink);
+  }
+
+  /** 打开外部链接：桌面用 electron shell，移动端用 window.open */
+  private openExternal(url: string) {
+    try {
+      if (Platform.isDesktopApp) {
+        const { shell } = require("electron");
+        shell.openExternal(url);
+        return;
+      }
+    } catch { /* 回退 window.open */ }
+    window.open(url, "_blank");
   }
 
   private renderDayGrid(wrap: HTMLElement, range: { start: Date; end: Date }) {

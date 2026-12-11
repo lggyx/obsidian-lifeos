@@ -1,37 +1,11 @@
-import * as crypto from "crypto";
-import * as fs from "fs/promises";
-import * as path from "path";
+// 变更追踪：基于 Obsidian Vault Adapter 的文件扫描（桌面与移动端通用）
+// 忽略规则：内置规则 + vault 根目录 .gitignore（git 语义子集）
+//
+// 移动端兼容：不再使用 Node 的 fs/path/crypto，改用 adapter API 与纯 JS SHA-1。
 
-// 变更追踪：用「上次同步快照」对比当前文件，计算新增/修改/删除
-// 快照存在插件目录下的 snapshot.json（被 .gitignore 排除）
+import type { DataAdapter } from "obsidian";
 
-/**
- * git 风格的 glob 匹配：* 匹配单段内任意字符（不跨 /）。
- * 例如 "06-附件/视频/*.mp4" 匹配 "06-附件/视频/a.mp4"，不匹配 "06-附件/视频/子/a.mp4"。
- * "*.log"（无斜杠）匹配任意目录下的 .log 文件（git 的无斜杠规则按文件名匹配）。
- */
-function globMatch(rel: string, rule: string): boolean {
-  const pattern = rule.split("/").map(escapeSeg).join("/");
-  const re = new RegExp("^" + pattern + "$");
-  if (rule.includes("/")) return re.test(rel);
-  // 无斜杠：只匹配文件名部分
-  return rel.split("/").some((seg) => re.test(seg));
-}
-
-/** 转义路径段中的正则特殊字符，* 除外（* 转成 [^/]*） */
-function escapeSeg(seg: string): string {
-  return seg.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[^/]*");
-}
-
-interface Snapshot {
-  // path -> sha1(content)
-  files: Record<string, string>;
-}
-
-export interface Changes {
-  modified: string[]; // 新增或修改
-  deleted: string[];  // 已删除
-}
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const DEFAULT_IGNORES = [
   ".git/",
@@ -49,90 +23,125 @@ const DEFAULT_IGNORES = [
   "AUDIT-LOG.jsonl",
 ];
 
+/** 纯 JS SHA-1（移动端无 Node crypto） */
+function sha1Hex(bytes: Uint8Array): string {
+  const bitLen = bytes.length * 8;
+  const totalLen = (Math.floor((bytes.length + 8) / 64) + 1) * 64;
+  const buf = new Uint8Array(totalLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000));
+  view.setUint32(totalLen - 4, bitLen >>> 0);
+
+  let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+  const w = new Uint32Array(80);
+
+  for (let i = 0; i < totalLen; i += 64) {
+    for (let j = 0; j < 16; j++) w[j] = view.getUint32(i + j * 4);
+    for (let j = 16; j < 80; j++) {
+      const v = w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16];
+      w[j] = (v << 1) | (v >>> 31);
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let j = 0; j < 80; j++) {
+      let f: number, k: number;
+      if (j < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+      else if (j < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+      else if (j < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+      else { f = b ^ c ^ d; k = 0xca62c1d6; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[j]) >>> 0;
+      e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4].map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+
 export class ChangeTracker {
-  private snapshotPath: string;
+  private gitignoreRules: string[] = [];
 
   constructor(
-    private vaultPath: string,
-    pluginDir: string,
+    private adapter: DataAdapter,
     private extraIgnorePatterns: string[] = [],
-  ) {
-    this.snapshotPath = path.join(pluginDir, "snapshot.json");
-  }
+  ) {}
 
-  /** 计算当前 vault 相对上次快照的改动 */
-  async diff(): Promise<Changes> {
-    const current = await this.scan();
-    const previous = await this.loadSnapshot();
-
-    const modified: string[] = [];
-    const deleted: string[] = [];
-
-    for (const [p, hash] of Object.entries(current)) {
-      if (previous.files[p] !== hash) modified.push(p);
-    }
-    for (const p of Object.keys(previous.files)) {
-      if (!(p in current)) deleted.push(p);
-    }
-    return { modified, deleted };
-  }
-
-  /** 同步成功后调用，更新快照 */
-  async markSynced() {
-    const current = await this.scan();
-    await fs.writeFile(this.snapshotPath, JSON.stringify({ files: current }), "utf-8");
-  }
-
-  /** 当前快照中的文件总数（用于状态展示） */
-  async trackedCount(): Promise<number> {
-    const s = await this.loadSnapshot();
-    return Object.keys(s.files).length;
-  }
-
-  private async loadSnapshot(): Promise<Snapshot> {
+  /** 加载 vault 根目录 .gitignore（简化解析：精确路径、目录前缀、*.ext 等） */
+  async loadGitignore(): Promise<void> {
     try {
-      const raw = await fs.readFile(this.snapshotPath, "utf-8");
-      return JSON.parse(raw);
+      if (!(await this.adapter.exists(".gitignore"))) {
+        this.gitignoreRules = [];
+        return;
+      }
+      const raw = await this.adapter.read(".gitignore");
+      this.gitignoreRules = raw
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith("#") && !l.startsWith("!"));
     } catch {
-      return { files: {} };
+      this.gitignoreRules = [];
     }
   }
 
-  private async scan(): Promise<Record<string, string>> {
-    const result: Record<string, string> = {};
+  /** 读取本地文件内容（用于上传） */
+  async readLocal(rel: string): Promise<Buffer> {
+    return Buffer.from(await this.adapter.readBinary(rel));
+  }
+
+  /** 扫描全部未忽略文件并读取内容（供同步引擎做三方合并） */
+  async scanWithContents(): Promise<Map<string, Buffer>> {
+    const result = new Map<string, Buffer>();
     const ignores = [...DEFAULT_IGNORES, ...this.extraIgnorePatterns];
 
     const walk = async (dir: string) => {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      for (const e of entries) {
-        const abs = path.join(dir, e.name);
-        const rel = path.relative(this.vaultPath, abs).replace(/\\/g, "/");
-
+      let listed;
+      try {
+        listed = await this.adapter.list(dir);
+      } catch {
+        return;
+      }
+      for (const rawPath of listed.files) {
+        const rel = rawPath.replace(/^\/+/, "");
         if (this.isIgnored(rel, ignores)) continue;
-
-        if (e.isDirectory()) {
-          await walk(abs);
-        } else if (e.isFile()) {
-          // 跳过大文件（>10MB 单独走云盘，不进 git）
-          const stat = await fs.stat(abs);
-          if (stat.size > 10 * 1024 * 1024) continue;
-          const content = await fs.readFile(abs);
-          result[rel] = crypto.createHash("sha1").update(content).digest("hex");
+        try {
+          const stat = await this.adapter.stat(rel);
+          if (stat && stat.size > MAX_FILE_SIZE) continue;
+          result.set(rel, Buffer.from(await this.adapter.readBinary(rel)));
+        } catch {
+          // 单个文件失败不阻断整次扫描
         }
       }
+      for (const rawFolder of listed.folders) {
+        const rel = rawFolder.replace(/^\/+/, "");
+        if (this.isIgnored(rel + "/", ignores)) continue;
+        await walk(rel);
+      }
     };
-    await walk(this.vaultPath);
+    await walk("/");
     return result;
   }
 
-  /** 删除本地文件时优先走回收站，失败才永久删除 */
+  /** 删除本地文件：优先回收站，失败再永久删除 */
   async removeLocal(rel: string): Promise<void> {
-    const abs = path.join(this.vaultPath, rel);
     try {
-      await fs.rename(abs, abs + ".lifeos-trash-" + Date.now());
+      await this.adapter.trashLocal(rel);
     } catch {
-      await fs.rm(abs, { force: true });
+      await this.adapter.remove(rel);
     }
+  }
+
+  /** 计算 git blob sha1（与远端 tree 里的 sha 对比用，纯 JS 实现） */
+  gitBlobSha(buf: Buffer): string {
+    const header = `blob ${buf.length}\0`;
+    const headerBytes = new TextEncoder().encode(header);
+    const all = new Uint8Array(headerBytes.length + buf.length);
+    all.set(headerBytes, 0);
+    all.set(buf, headerBytes.length);
+    return sha1Hex(all);
   }
 
   private isIgnored(rel: string, patterns: string[]): boolean {
@@ -152,27 +161,10 @@ export class ChangeTracker {
       }
     }
     // 用户 .gitignore 的简化规则
-    if (this.gitignoreRules.length) {
-      for (const rule of this.gitignoreRules) {
-        if (this.matchGitignore(rel, rule)) return true;
-      }
+    for (const rule of this.gitignoreRules) {
+      if (this.matchGitignore(rel, rule)) return true;
     }
     return false;
-  }
-
-  private gitignoreRules: string[] = [];
-
-  /** 启动时加载一次 .gitignore（简化解析：只支持精确路径、目录前缀、*.ext） */
-  async loadGitignore() {
-    try {
-      const raw = await fs.readFile(path.join(this.vaultPath, ".gitignore"), "utf-8");
-      this.gitignoreRules = raw
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith("#") && !l.startsWith("!"));
-    } catch {
-      this.gitignoreRules = [];
-    }
   }
 
   private matchGitignore(rel: string, rule: string): boolean {
@@ -184,44 +176,24 @@ export class ChangeTracker {
     if (rule.includes("*")) {
       return globMatch(rel, rule);
     }
-    // 精确路径：匹配文件本身；若该路径是目录（扫描目录时不会进来，但保险起见）也匹配其子项
+    // 精确路径：匹配文件本身；若该路径是目录也匹配其子项
     return rel === rule || rel.startsWith(rule + "/");
   }
+}
 
-  /** 读取本地文件内容（用于上传） */
-  async readLocal(rel: string): Promise<Buffer> {
-    return fs.readFile(path.join(this.vaultPath, rel));
-  }
+/**
+ * git 风格的 glob 匹配：* 匹配单段内任意字符（不跨 /）。
+ * "06-附件/视频/*.mp4" 匹配 "06-附件/视频/a.mp4"，不匹配子目录。
+ * "*.log"（无斜杠）匹配任意目录下的 .log 文件。
+ */
+function globMatch(rel: string, rule: string): boolean {
+  const pattern = rule.split("/").map(escapeSeg).join("/");
+  const re = new RegExp("^" + pattern + "$");
+  if (rule.includes("/")) return re.test(rel);
+  return rel.split("/").some((seg) => re.test(seg));
+}
 
-  /** 扫描全部未忽略文件并读取内容（供同步引擎做三方合并） */
-  async scanWithContents(): Promise<Map<string, Buffer>> {
-    const result = new Map<string, Buffer>();
-    const ignores = [...DEFAULT_IGNORES, ...this.extraIgnorePatterns];
-
-    const walk = async (dir: string) => {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      for (const e of entries) {
-        const abs = path.join(dir, e.name);
-        const rel = path.relative(this.vaultPath, abs).replace(/\\/g, "/");
-
-        if (this.isIgnored(rel, ignores)) continue;
-
-        if (e.isDirectory()) {
-          await walk(abs);
-        } else if (e.isFile()) {
-          const stat = await fs.stat(abs);
-          if (stat.size > 10 * 1024 * 1024) continue;
-          result.set(rel, await fs.readFile(abs));
-        }
-      }
-    };
-    await walk(this.vaultPath);
-    return result;
-  }
-
-  /** 计算 git blob sha1（与远端 tree 里的 sha 对比用） */
-  gitBlobSha(buf: Buffer): string {
-    const header = `blob ${buf.length}\0`;
-    return crypto.createHash("sha1").update(Buffer.concat([Buffer.from(header, "utf-8"), buf])).digest("hex");
-  }
+/** 转义路径段中的正则特殊字符，* 除外（* 转成 [^/]*） */
+function escapeSeg(seg: string): string {
+  return seg.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[^/]*");
 }

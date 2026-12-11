@@ -1,9 +1,9 @@
 {
   "id": "lifeos",
   "name": "LifeOS",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.5.0",
   "description": "个人操作系统：Google 日程/待办、GitHub 同步、快速入口、收集箱。按 lggyx 的使用习惯定制。",
   "author": "lggyx",
-  "isDesktopOnly": true
+  "isDesktopOnly": false
 }

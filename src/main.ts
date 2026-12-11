@@ -83,9 +83,7 @@ export default class LifeOSPlugin extends Plugin {
       branch: this.settings.ghBranch,
     });
 
-    const vaultPath = (this.app.vault.adapter as any).basePath as string;
-    const pluginDir = `${vaultPath}/.obsidian/plugins/lifeos`;
-    this.tracker = new ChangeTracker(vaultPath, pluginDir);
+    this.tracker = new ChangeTracker(this.app.vault.adapter);
     await this.tracker.loadGitignore();
     this.planner = new SyncPlanner(this.gh, this.tracker);
 
@@ -392,10 +390,12 @@ export default class LifeOSPlugin extends Plugin {
     const stem = dot > 0 ? originalPath.substring(0, dot) : originalPath;
     const ext = dot > 0 ? originalPath.substring(dot) : "";
     const copyPath = `${stem}.conflict-${device}-${stamp}${ext}`;
-    const fs = await import("fs/promises");
-    const abs = `${(this.app.vault.adapter as any).basePath}/${copyPath}`;
-    await fs.mkdir(abs.substring(0, abs.lastIndexOf("/")), { recursive: true });
-    await fs.writeFile(abs, content, "utf-8");
+    // 走 adapter API（桌面/移动通用）
+    const parent = copyPath.includes("/") ? copyPath.substring(0, copyPath.lastIndexOf("/")) : "";
+    if (parent && !this.app.vault.getAbstractFileByPath(parent)) {
+      try { await this.app.vault.createFolder(parent); } catch { /* 已存在 */ }
+    }
+    await this.app.vault.adapter.write(copyPath, content);
     return copyPath;
   }
 
@@ -480,9 +480,7 @@ export default class LifeOSPlugin extends Plugin {
       verified_by: verifiedBy,
       ok,
     };
-    const fs = await import("fs/promises");
-    const vaultPath = (this.app.vault.adapter as any).basePath as string;
-    await fs.appendFile(`${vaultPath}/AUDIT-LOG.jsonl`, JSON.stringify(entry) + "\n", "utf-8");
+    await this.app.vault.adapter.append("AUDIT-LOG.jsonl", JSON.stringify(entry) + "\n");
   }
 
   refreshViews() {

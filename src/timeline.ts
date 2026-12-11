@@ -107,12 +107,14 @@ export class TimelineView extends ItemView {
       nav.createEl("button", { text: "今天", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => { this.anchor = new Date(); void this.render(); });
       nav.createEl("button", { text: "›", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(1));
     }
-    if (this.tab === "overview") {
-      const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
-      actions.createEl("button", { text: "刷新", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => {
-        void this.refresh({ force: true });
-      });
-    }
+
+    // 所有页签共用的刷新按钮：强制绕过缓存拉取最新数据
+    const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
+    const refreshBtn = actions.createEl("button", { text: "⟳ 刷新", cls: "lifeos-tl-navbtn" });
+    refreshBtn.setAttribute("aria-label", "刷新（强制拉取最新数据）");
+    refreshBtn.addEventListener("click", () => {
+      void this.refresh({ force: true });
+    });
   }
 
   private shift(dir: number) {

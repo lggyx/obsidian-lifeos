@@ -308,14 +308,15 @@
 
 /* ===== 设置页 ===== */
 .lifeos-settings {
-  padding: 0 4px;
+  padding: 24px 16px 48px;
 }
 .lifeos-settings-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 20px;
-  padding-bottom: 16px;
+  margin-top: 4px;
+  margin-bottom: 28px;
+  padding-bottom: 18px;
   border-bottom: 1px solid var(--background-modifier-border);
 }
 .lifeos-settings-title {
@@ -346,8 +347,8 @@
 }
 
 .lifeos-settings-section {
-  margin-bottom: 20px;
-  padding: 16px;
+  margin-bottom: 24px;
+  padding: 18px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 10px;
   background: var(--background-secondary);
@@ -475,8 +476,9 @@
 }
 
 .lifeos-settings-footer {
-  margin-top: 24px;
-  padding-top: 12px;
+  margin-top: 32px;
+  padding-top: 14px;
+  padding-bottom: 8px;
   border-top: 1px solid var(--background-modifier-border);
   display: flex;
   align-items: center;

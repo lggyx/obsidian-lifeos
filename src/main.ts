@@ -84,6 +84,17 @@ export default class LifeOSPlugin extends Plugin {
     await this.cache.init();
     await this.loadPendingMutations();
 
+    // 快照文件被同步写入（创建/修改）时，移动端立即重新加载
+    const onSnapshotFile = (file: { path: string }) => {
+      if (file.path === ".lifeos/google-cache.json") {
+        void this.cache.reloadMobileSnapshot().then(() => {
+          if (Platform.isMobileApp) this.refreshViews();
+        });
+      }
+    };
+    this.registerEvent(this.app.vault.on("create", onSnapshotFile));
+    this.registerEvent(this.app.vault.on("modify", onSnapshotFile));
+
     this.auth = new GoogleAuth(
       () => this.settings.clientId,
       () => this.settings.clientSecret,
@@ -502,6 +513,10 @@ export default class LifeOSPlugin extends Plugin {
     for (const { path, remoteSha } of plan.pull) {
       const buf = await this.gh.getBlob(remoteSha);
       await this.writeVaultBinary(path, buf);
+    }
+    // 移动端拉取后立即重载 Google 快照
+    if (Platform.isMobileApp) {
+      await this.cache.reloadMobileSnapshot();
     }
 
     // 2. 远端已删除的文件从本地移除（进回收站）

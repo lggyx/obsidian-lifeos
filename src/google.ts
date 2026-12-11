@@ -349,8 +349,9 @@ export class GoogleCalendar {
 
     if (this.cache) {
       await this.cache.init();
-      // 移动端只读：使用桌面端同步到 vault 的快照
+      // 移动端只读：使用桌面端同步到 vault 的快照（若刚同步过来则重新加载）
       if (!Platform.isDesktopApp) {
+        await this.cache.ensureMobileSnapshot();
         return this.cache.getSnapshotEvents(start, end);
       }
       const cached = this.cache.getRange(calendarIds, start, end, maxResults);
@@ -405,6 +406,7 @@ export class GoogleTasks {
     if (this.cache) {
       await this.cache.init();
       if (!Platform.isDesktopApp) {
+        await this.cache.ensureMobileSnapshot();
         return this.cache.getSnapshotTaskLists().map((l) => ({ id: l.listId, title: l.title }));
       }
     }
@@ -416,6 +418,7 @@ export class GoogleTasks {
     if (this.cache) {
       await this.cache.init();
       if (!Platform.isDesktopApp) {
+        await this.cache.ensureMobileSnapshot();
         return this.cache.getSnapshotTasks(listId);
       }
       const cached = this.cache.getTasks(listId);

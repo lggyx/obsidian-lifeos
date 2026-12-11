@@ -5,6 +5,9 @@ const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
 const REPO_URL = "https://github.com/lggyx/obsidian-lifeos";
 
 export class LifeOSSettingTab extends PluginSettingTab {
+  /** 移动端首次打开设置时尝试加载一次快照，避免显示过期的“未同步”状态 */
+  private mobileCacheChecked = false;
+
   constructor(app: App, private plugin: LifeOSPlugin) {
     super(app, plugin);
   }
@@ -13,6 +16,11 @@ export class LifeOSSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("lifeos-settings");
+
+    if (Platform.isMobileApp && !this.mobileCacheChecked) {
+      this.mobileCacheChecked = true;
+      void this.plugin.cache.ensureMobileSnapshot().then(() => this.display());
+    }
 
     this.renderHeader(containerEl);
     this.renderGoogle(containerEl);
@@ -52,6 +60,31 @@ export class LifeOSSettingTab extends PluginSettingTab {
       section.createEl("p", {
         cls: "lifeos-placeholder",
         text: "移动端不支持 Google 授权。请在桌面端完成授权，插件会把日历与待办快照写入 vault（.lifeos/google-cache.json），随 GitHub 同步后手机即可只读查看。",
+      });
+      const cacheRow = section.createDiv({ cls: "lifeos-settings-actions" });
+      const checkBtn = cacheRow.createEl("button", { text: "检查本地缓存", cls: "lifeos-btn mod-cta" });
+      checkBtn.addEventListener("click", async () => {
+        checkBtn.disabled = true;
+        checkBtn.textContent = "检查中…";
+        try {
+          await this.plugin.cache.reloadMobileSnapshot();
+          const info = this.plugin.cache.getMobileSnapshotInfo();
+          if (info.events || info.tasks) {
+            new Notice(
+              `缓存已加载：${info.events} 个日程、${info.tasks} 条待办` +
+              (info.updatedAt ? `（更新于 ${new Date(info.updatedAt).toLocaleString("zh-CN")}）` : ""),
+              6000,
+            );
+          } else {
+            new Notice("未找到可用的 Google 缓存。请确认桌面端已授权并同步过 vault，且 .lifeos/google-cache.json 已推送。", 8000);
+          }
+        } catch (e: any) {
+          new Notice(`检查失败：${e.message}`);
+        } finally {
+          checkBtn.disabled = false;
+          checkBtn.textContent = "检查本地缓存";
+          this.display();
+        }
       });
       return;
     }
@@ -99,14 +132,15 @@ export class LifeOSSettingTab extends PluginSettingTab {
     new Setting(credSection)
       .setName("Client Secret")
       .setClass("lifeos-setting-nowrap")
-      .addText((text) =>
+      .addText((text) => {
+        text.inputEl.type = "password";
         text
           .setValue(this.plugin.settings.clientSecret)
           .onChange(async (v) => {
             this.plugin.settings.clientSecret = v.trim();
             await this.plugin.saveSettings();
-          }),
-      );
+          });
+      });
 
     // 数据源
     const dataSection = this.subsection(section, "数据源");
@@ -198,15 +232,16 @@ export class LifeOSSettingTab extends PluginSettingTab {
     new Setting(repoSection)
       .setName("Personal Access Token")
       .setClass("lifeos-setting-nowrap")
-      .addText((text) =>
+      .addText((text) => {
+        text.inputEl.type = "password";
         text
           .setPlaceholder("github_pat_...")
           .setValue(this.plugin.settings.ghToken)
           .onChange(async (v) => {
             this.plugin.settings.ghToken = v.trim();
             await this.plugin.saveSettings();
-          }),
-      );
+          });
+      });
     new Setting(repoSection)
       .setName("所有者")
       .setClass("lifeos-setting-nowrap")

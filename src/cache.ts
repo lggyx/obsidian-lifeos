@@ -114,6 +114,18 @@ export class GoogleCache {
     }
   }
 
+  /** 重新读取 vault 里的移动端快照（同步拉取新文件后调用） */
+  async reloadMobileSnapshot(): Promise<void> {
+    await this.loadMobileSnapshot();
+  }
+
+  /** 移动端若尚未加载到快照，再尝试一次（文件可能刚被同步过来） */
+  async ensureMobileSnapshot(): Promise<void> {
+    if (Platform.isMobileApp && !this.snapshot) {
+      await this.loadMobileSnapshot();
+    }
+  }
+
   private async loadMobileSnapshot(): Promise<void> {
     try {
       const adapter = this.plugin.app.vault.adapter;
@@ -129,6 +141,16 @@ export class GoogleCache {
   /** 移动端是否有可用的快照数据 */
   hasMobileData(): boolean {
     return !!this.snapshot && (this.snapshot.events.length > 0 || this.snapshot.taskLists.length > 0);
+  }
+
+  /** 移动端快照统计（设置页检查缓存用） */
+  getMobileSnapshotInfo(): { events: number; taskLists: number; tasks: number; updatedAt: string | null } {
+    return {
+      events: this.snapshot?.events.length ?? 0,
+      taskLists: this.snapshot?.taskLists.length ?? 0,
+      tasks: (this.snapshot?.taskLists ?? []).reduce((n, l) => n + l.items.length, 0),
+      updatedAt: this.snapshot?.updatedAt ?? null,
+    };
   }
 
   /** 从快照按时间段筛选事件 */

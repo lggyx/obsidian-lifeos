@@ -1958,3 +1958,53 @@
 .lifeos-org-project.is-paused { color: var(--text-warning, #e0a458); }
 .lifeos-org-project.is-completed { color: var(--text-accent); }
 .lifeos-org-more { font-size: 0.68em; color: var(--text-faint); }
+
+/* 待办快速新增 */
+.lifeos-todo-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.lifeos-todo-add input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  font-size: 0.92em;
+}
+.lifeos-todo-add input[type="text"]:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px var(--interactive-accent);
+  outline: none;
+}
+.lifeos-todo-add-quad {
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  font-size: 0.86em;
+  max-width: 150px;
+}
+.lifeos-quad-add {
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  padding: 0;
+  margin-left: 2px;
+  cursor: pointer;
+  font-size: 0.8em;
+}
+.lifeos-quad-add:hover { color: var(--interactive-accent); border-color: var(--interactive-accent); }
+@media (max-width: 640px) {
+  .lifeos-todo-add input[type="text"] { flex-basis: 100%; }
+  .lifeos-todo-add-quad { flex: 1; max-width: none; }
+  .lifeos-todo-add button { flex: 1; min-height: 40px; }
+}

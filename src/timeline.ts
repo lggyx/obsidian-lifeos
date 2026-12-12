@@ -974,6 +974,48 @@ export class TimelineView extends ItemView {
     for (const k of ["1", "2", "3", "4", "0", "空格"]) hint.createEl("kbd", { text: k });
     hint.createSpan({ text: " 操作" });
 
+    // 快速新增待办
+    const addBar = wrap.createDiv({ cls: "lifeos-todo-add" });
+    const addInput = addBar.createEl("input", {
+      type: "text",
+      placeholder: "添加待办，回车提交…",
+      attr: { "data-lifeos-focus": "todo-add" },
+    });
+    const addQuad = addBar.createEl("select", { cls: "lifeos-todo-add-quad" });
+    const quadChoices: Array<[string, string]> = [
+      ["inbox", "未分类"], ["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"],
+    ];
+    for (const [value, label] of quadChoices) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      addQuad.appendChild(opt);
+    }
+    const addBtn = addBar.createEl("button", { text: "添加", cls: "lifeos-btn mod-cta" });
+    const submitAdd = async () => {
+      const title = addInput.value.trim();
+      if (!title || !this.taskListId) return;
+      addBtn.disabled = true;
+      addBtn.textContent = "添加中…";
+      try {
+        await this.plugin.queueTaskCreate(this.taskListId, { title, quadrant: addQuad.value });
+        addInput.value = "";
+        await this.render();
+      } catch (e: any) {
+        new Notice(`添加失败：${e.message}`);
+      } finally {
+        addBtn.disabled = false;
+        addBtn.textContent = "添加";
+      }
+    };
+    addInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void submitAdd();
+      }
+    });
+    addBtn.addEventListener("click", () => void submitAdd());
+
     const layout = wrap.createDiv({ cls: "lifeos-quad-layout" });
 
     const zones = new Map<string, HTMLElement>();
@@ -991,6 +1033,11 @@ export class TimelineView extends ItemView {
     const inboxHead = inbox.createDiv({ cls: "lifeos-quad-head" });
     inboxHead.createSpan({ cls: "lifeos-quad-name", text: "待分类" });
     inboxHead.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get("inbox")!.length) });
+    const inboxAdd = inboxHead.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: "添加未分类待办" } });
+    inboxAdd.addEventListener("click", () => {
+      addQuad.value = "inbox";
+      addInput.focus();
+    });
     const inboxZone = inbox.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": "inbox" } });
     zones.set("inbox", inboxZone);
     if (!byQuad.get("inbox")!.length) {
@@ -1007,6 +1054,11 @@ export class TimelineView extends ItemView {
       head.createSpan({ cls: "lifeos-quad-name", text: q.name });
       head.createSpan({ cls: "lifeos-quad-sub", text: q.hint });
       head.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get(q.id)!.length) });
+      const qAdd = head.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: `添加「${q.name}」待办` } });
+      qAdd.addEventListener("click", () => {
+        addQuad.value = q.id;
+        addInput.focus();
+      });
       const zone = col.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": q.id } });
       zones.set(q.id, zone);
       if (!byQuad.get(q.id)!.length) {

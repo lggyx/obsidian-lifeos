@@ -11,6 +11,8 @@ import {
 } from "./vault-data";
 import { computeFileChanges, ChangesModal } from "./changes";
 import type { AiAttachment } from "./ai";
+import { DataStateModal } from "./data-state";
+import type { DataState } from "./data-state";
 
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
@@ -47,6 +49,9 @@ export class TimelineView extends ItemView {
   private aiAttachments: AiAttachment[] = [];
   /** 概览月历当前月份 */
   private overviewMonth = new Date();
+  /** 顶栏数据状态胶囊：最近一次状态 */
+  private dataState: DataState | null = null;
+  private dataStateUnsub: (() => void) | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -70,10 +75,19 @@ export class TimelineView extends ItemView {
       this.repairLeakedModalScope();
       this.armFocusKeeper(e.target as HTMLElement);
     }, true);
+    this.dataStateUnsub = this.plugin.dataState?.subscribe((s) => {
+      this.dataState = s;
+      // 只更新顶栏胶囊，不重绘整个面板，避免打断输入
+      const el = this.contentEl.querySelector<HTMLElement>(".lifeos-tl-datastate");
+      if (el) this.paintDataState(el, s);
+    }) ?? null;
     await this.render();
   }
 
-  async onClose() {}
+  async onClose() {
+    this.dataStateUnsub?.();
+    this.dataStateUnsub = null;
+  }
 
   /** 外部触发刷新（可指定标签或时间粒度） */
   async refresh(opts?: { tab?: Tab; scale?: TimeScale; force?: boolean }) {
@@ -237,13 +251,32 @@ export class TimelineView extends ItemView {
       nav.createEl("button", { text: "›", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(1));
     }
 
-    // 所有页签共用的刷新按钮：强制绕过缓存拉取最新数据
+    // 所有页签共用的刷新按钮 + 数据状态胶囊
     const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
+    const state = this.dataState ?? this.plugin.dataState?.get() ?? null;
+    if (state) {
+      const chip = actions.createDiv({ cls: "lifeos-tl-datastate" });
+      this.paintDataState(chip, state);
+      chip.addEventListener("click", () => void this.showDataStateDetail(this.dataState ?? state));
+    }
     const refreshBtn = actions.createEl("button", { text: "⟳ 刷新", cls: "lifeos-tl-navbtn" });
     refreshBtn.setAttribute("aria-label", "刷新（强制拉取最新数据）");
     refreshBtn.addEventListener("click", () => {
       void this.refresh({ force: true });
     });
+  }
+
+  /** 根据状态更新胶囊的类名和文字（供初次渲染与订阅回调共用） */
+  private paintDataState(el: HTMLElement, s: DataState): void {
+    el.className = `lifeos-tl-datastate is-${s.level}`;
+    el.textContent = s.label;
+    el.setAttribute("aria-label", `${s.label}：${s.detail}`);
+    el.title = s.detail;
+  }
+
+  /** 点击状态胶囊：显示明细并提供同步入口 */
+  private showDataStateDetail(state: DataState): void {
+    new DataStateModal(this.plugin, state).open();
   }
 
   private shift(dir: number) {

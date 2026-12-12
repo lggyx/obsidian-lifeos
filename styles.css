@@ -631,7 +631,40 @@
 .lifeos-tl-nav {
   display: flex;
   gap: 4px;
+  align-items: center;
 }
+/* 顶栏数据状态胶囊：一眼看出本地/远端差异 */
+.lifeos-tl-datastate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: 0.82em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lifeos-tl-datastate::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+.lifeos-tl-datastate.is-synced { color: var(--text-success, #7fb069); }
+.lifeos-tl-datastate.is-local, .lifeos-tl-datastate.is-pending { color: var(--text-warning, #e0861a); }
+.lifeos-tl-datastate.is-remote { color: var(--interactive-accent); }
+.lifeos-tl-datastate.is-conflict, .lifeos-tl-datastate.is-error { color: var(--text-error, #e5534b); }
+.lifeos-tl-datastate.is-checking { color: var(--text-faint); }
+.lifeos-tl-datastate:hover { border-color: currentColor; }
+.lifeos-datastate-table { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 18px; }
+.lifeos-datastate-row { display: flex; justify-content: space-between; gap: 16px; font-size: 0.9em; }
+.lifeos-datastate-key { color: var(--text-muted); white-space: nowrap; }
+.lifeos-datastate-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .lifeos-tl-heading {
   margin: 4px 0 12px;
   font-size: 1.2em;

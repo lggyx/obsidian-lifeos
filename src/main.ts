@@ -12,6 +12,7 @@ import { generateReport, reportExists, ReportKind } from "./report";
 import { GoogleCache } from "./cache";
 import { AiClient } from "./ai";
 import { IcsStore, TodoIcsStore } from "./ics";
+import { DataStateService } from "./data-state";
 
 interface LifeOSSettings {
   // Google
@@ -82,6 +83,7 @@ export default class LifeOSPlugin extends Plugin {
   gh!: GitHubSync;
   tracker!: ChangeTracker;
   planner!: SyncPlanner;
+  dataState!: DataStateService;
   syncing = false;
 
   private refreshTimer: number | null = null;
@@ -132,6 +134,7 @@ export default class LifeOSPlugin extends Plugin {
     this.tracker = new ChangeTracker(this.app.vault.adapter);
     await this.tracker.loadGitignore();
     this.planner = new SyncPlanner(this.gh, this.tracker);
+    this.dataState = new DataStateService(this);
 
     this.registerView(VIEW_TYPE_LIFEOS, (leaf) => new LifeOSView(leaf, this));
     this.registerView(VIEW_TYPE_TIMELINE, (leaf) => new TimelineView(leaf, this));
@@ -175,6 +178,7 @@ export default class LifeOSPlugin extends Plugin {
       this.restartRefreshTimer();
       this.restartSyncTimer();
       this.startSnapshotTimer();
+      this.dataState.start();
       // 桌面端启动后应用移动端修改队列，并刷新只读快照
       window.setTimeout(() => void this.flushPendingMutations().then(() => this.refreshMobileSnapshot()), 5000);
       // this.startReportScheduler(); —— 复盘模块暂停，恢复页签后再启用
@@ -202,6 +206,7 @@ export default class LifeOSPlugin extends Plugin {
     if (this.syncTimer) window.clearInterval(this.syncTimer);
     if (this.reportTimer) window.clearTimeout(this.reportTimer);
     if (this.reportTick) window.clearInterval(this.reportTick);
+    this.dataState?.stop();
   }
 
   /** 生成报告（命令与定时共用；已存在则提示） */
@@ -724,6 +729,7 @@ export default class LifeOSPlugin extends Plugin {
           true,
         );
       }
+      this.dataState?.refreshSoon();
       return null;
     }
 
@@ -734,6 +740,7 @@ export default class LifeOSPlugin extends Plugin {
       this.settings.lastSyncedCommit = plan.remoteHead;
       this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
+      this.dataState?.refreshSoon();
       return null;
     }
 
@@ -752,6 +759,7 @@ export default class LifeOSPlugin extends Plugin {
       this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
       await this.audit("sync", `推送 ${pushFiles.length} 个文件、删除 ${pushDeletes.length} 个`, result.commitSha, "GitHub API 返回 commit sha", true);
+      this.dataState?.refreshSoon();
       return result.commitSha;
     } catch (e: any) {
       if (e instanceof RemoteMovedError) {

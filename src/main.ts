@@ -3,6 +3,7 @@ import { LifeOSView, VIEW_TYPE_LIFEOS } from "./view";
 import { TimelineView, VIEW_TYPE_TIMELINE } from "./timeline";
 import { LifeOSSettingTab } from "./settings";
 import { GoogleAuth, GoogleCalendar, GoogleTasks } from "./google";
+import type { CalendarEvent } from "./google";
 import { GitHubSync, RemoteMovedError } from "./github";
 import { ChangeTracker } from "./tracker";
 import { SyncPlanner, ConflictItem, SyncDecision, SyncMode } from "./sync-engine";
@@ -10,7 +11,7 @@ import { MergeConflictModal } from "./merge-modal";
 import { generateReport, reportExists, ReportKind } from "./report";
 import { GoogleCache } from "./cache";
 import { AiClient } from "./ai";
-import { IcsStore } from "./ics";
+import { IcsStore, TodoIcsStore } from "./ics";
 
 interface LifeOSSettings {
   // Google
@@ -76,6 +77,7 @@ export default class LifeOSPlugin extends Plugin {
   tasks!: GoogleTasks;
   cache!: GoogleCache;
   ics!: IcsStore;
+  todoIcs!: TodoIcsStore;
   ai!: AiClient;
   gh!: GitHubSync;
   tracker!: ChangeTracker;
@@ -94,6 +96,7 @@ export default class LifeOSPlugin extends Plugin {
     this.cache = new GoogleCache(this);
     await this.cache.init();
     this.ics = new IcsStore(this.app.vault.adapter);
+    this.todoIcs = new TodoIcsStore(this.app.vault.adapter);
     await this.loadPendingMutations();
 
     // 快照文件被同步写入（创建/修改）时，移动端立即重新加载
@@ -279,6 +282,11 @@ export default class LifeOSPlugin extends Plugin {
     return Platform.isDesktopApp && this.auth.isAuthorized();
   }
 
+  /** 日历写入是否可用（需要 calendar.events 权限） */
+  canWriteCalendar(): boolean {
+    return this.canWriteGoogle() && this.auth.hasCalendarWrite();
+  }
+
   /** ===== 待办修改队列：本地先改→持久化→桌面回写 Google ===== */
   private pendingMutations: Array<{
     id: string;
@@ -352,7 +360,7 @@ export default class LifeOSPlugin extends Plugin {
     title: string; start: string; end?: string; allDay?: boolean; description?: string; location?: string;
   }): Promise<string> {
     const icsEvent = await this.ics.addLocal(data);
-    if (this.canWriteGoogle()) {
+    if (this.canWriteCalendar()) {
       try {
         await this.calendar.insertEvent({ ...data, uid: icsEvent.uid });
         await this.ics.markSynced(icsEvent.uid);
@@ -421,6 +429,7 @@ export default class LifeOSPlugin extends Plugin {
             await this.saveSettings();
           }
         } else if (item.op === "create_event" && item.event) {
+          if (!this.canWriteCalendar()) throw new Error("缺少 calendar.events 权限");
           await this.calendar.insertEvent(item.event);
           await this.ics.markSynced(item.event.uid);
         }
@@ -442,23 +451,50 @@ export default class LifeOSPlugin extends Plugin {
    */
   async refreshMobileSnapshot(): Promise<void> {
     if (!Platform.isDesktopApp || !this.auth.isAuthorized()) return;
+
+    let events: CalendarEvent[] | null = null;
+    let eventsComplete = false;
     try {
-      const now = new Date();
-      const start = new Date(now); start.setDate(start.getDate() - 90);
-      const end = new Date(now); end.setDate(end.getDate() + 365);
-      const events = await this.calendar.rangeEvents(this.settings.calendarIds, start, end, 2500, true);
-      const lists = await this.tasks.listTaskLists();
-      const taskLists: Array<{ listId: string; title: string; items: any[] }> = [];
-      for (const l of lists.slice(0, 5)) {
-        try {
-          taskLists.push({ listId: l.id, title: l.title, items: await this.tasks.openTasks(l.id, true) });
-        } catch { /* 单个列表失败跳过 */ }
+      const all = await this.calendar.fetchAllEvents();
+      events = all.events;
+      eventsComplete = all.complete;
+    } catch (e) {
+      console.error("[lifeos] 全量日程拉取失败，保留现有 ICS", e);
+    }
+
+    let taskLists: Array<{ listId: string; title: string; items: any[] }> | null = null;
+    try {
+      const lists = await this.tasks.fetchAllTasks();
+      const todos = [];
+      taskLists = [];
+      for (const list of lists) {
+        const open = list.items.filter((t) => !t.completed);
+        taskLists.push({ listId: list.listId, title: list.title, items: open });
+        for (const t of list.items) {
+          todos.push({
+            uid: `lifeos-task-${list.listId}-${t.id}@local`,
+            title: t.title,
+            notes: t.notes,
+            due: t.due,
+            completed: t.completed,
+            listId: list.listId,
+            listTitle: list.title,
+          });
+        }
       }
-      await this.cache.writeMobileSnapshot(events, taskLists);
-      // 只有 Google 拉取完整且未回退时才允许替换镜像；失败/截断时只做合并，绝不删旧事件
-      const fellBack = this.calendar.didFallback();
-      const complete = !fellBack && events.length < 2500;
-      await this.ics.mergeRemote(events, complete);
+      await this.todoIcs.save(todos);
+    } catch (e) {
+      console.error("[lifeos] 全量任务拉取失败，保留现有任务文件", e);
+    }
+
+    try {
+      if (events && taskLists) {
+        await this.cache.writeMobileSnapshot(events, taskLists);
+      }
+      if (events) {
+        // 只有完整拉取时才替换镜像；失败/截断时只合并，不删除旧事件
+        await this.ics.mergeRemote(events, eventsComplete);
+      }
     } catch (e) {
       console.error("[lifeos] 移动端快照更新失败", e);
     }

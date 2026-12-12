@@ -152,6 +152,7 @@ interface StoredToken {
 
 const SCOPES = [
   "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/tasks",
 ];
 
@@ -186,6 +187,19 @@ export class GoogleAuth {
 
   isAuthorized(): boolean {
     return !!this.load()?.refreshToken;
+  }
+
+  /** 当前 token 是否包含某个 scope */
+  hasScope(scope: string): boolean {
+    const token = this.load();
+    if (!token?.scope) return false;
+    return token.scope.split(/\s+/).includes(scope);
+  }
+
+  /** 是否有日历写入权限（calendar.events 或完整 calendar） */
+  hasCalendarWrite(): boolean {
+    return this.hasScope("https://www.googleapis.com/auth/calendar.events") ||
+      this.hasScope("https://www.googleapis.com/auth/calendar");
   }
 
   clear() {
@@ -433,6 +447,59 @@ export class GoogleCalendar {
   }
 
 
+  /** 拉取所有日历的全部历史日程（分页），用于 ICS 全量镜像 */
+  async fetchAllEvents(calendarIds?: string[]): Promise<{ events: CalendarEvent[]; complete: boolean }> {
+    const ids = calendarIds && calendarIds.length
+      ? calendarIds
+      : (await this.listCalendars()).map((c) => c.id);
+    const map = new Map<string, CalendarEvent>();
+    let complete = true;
+    const timeMin = "2000-01-01T00:00:00.000Z";
+    const timeMax = new Date(Date.now() + 730 * 86400000).toISOString();
+    for (const id of ids) {
+      let pageToken = "";
+      for (let page = 0; page < 40; page++) {
+        const params = new URLSearchParams({
+          timeMin,
+          timeMax,
+          singleEvents: "true",
+          orderBy: "startTime",
+          maxResults: "2500",
+          ...(pageToken ? { pageToken } : {}),
+        });
+        const data = await this.api(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${params}`,
+        );
+        for (const ev of data.items ?? []) {
+          const uid = ev.iCalUID ?? ev.id;
+          if (!uid) continue;
+          map.set(uid, {
+            id: ev.id ?? uid,
+            title: ev.summary ?? "(无标题)",
+            start: parseEventTime(ev.start),
+            end: parseEventTime(ev.end),
+            allDay: !ev.start.dateTime,
+            location: ev.location,
+            description: ev.description,
+            htmlLink: ev.htmlLink,
+            uid,
+            calendarId: id,
+          });
+        }
+        if (data.nextPageToken) {
+          pageToken = data.nextPageToken;
+          if (page === 39) complete = false;
+        } else {
+          break;
+        }
+      }
+    }
+    return {
+      events: [...map.values()].sort((a, b) => a.start.getTime() - b.start.getTime()),
+      complete,
+    };
+  }
+
   /** 创建日历事件（仅在已授权 calendar 写权限时可用） */
   async insertEvent(data: {
     title: string;
@@ -510,6 +577,40 @@ export class GoogleTasks {
     }
     const data = await this.api("https://tasks.googleapis.com/tasks/v1/users/@me/lists");
     return (data.items ?? []).map((l: any) => ({ id: l.id, title: l.title }));
+  }
+
+  /** 拉取全部任务列表及所有任务（含已完成，分页），用于持久化 */
+  async fetchAllTasks(): Promise<Array<{ listId: string; title: string; items: TaskItem[] }>> {
+    const lists = await this.listTaskLists();
+    const out: Array<{ listId: string; title: string; items: TaskItem[] }> = [];
+    for (const list of lists) {
+      const items: TaskItem[] = [];
+      let pageToken = "";
+      for (let page = 0; page < 40; page++) {
+        const params = new URLSearchParams({
+          showCompleted: "true",
+          showHidden: "true",
+          maxResults: "100",
+          ...(pageToken ? { pageToken } : {}),
+        });
+        const data = await this.api(
+          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks?${params}`,
+        );
+        for (const t of data.items ?? []) {
+          items.push({
+            id: t.id,
+            title: t.title ?? "(无标题)",
+            due: t.due,
+            notes: t.notes,
+            completed: t.status === "completed",
+          });
+        }
+        if (data.nextPageToken) pageToken = data.nextPageToken;
+        else break;
+      }
+      out.push({ listId: list.id, title: list.title, items });
+    }
+    return out;
   }
 
   async openTasks(listId: string, force = false): Promise<TaskItem[]> {

@@ -34,7 +34,8 @@
 
 ### 本地优先的 ICS 日历
 
-- 日历镜像保存在 vault 的 `.lifeos/calendar.ics`（iCalendar 标准格式），会随 GitHub 同步到其他设备。
+- 日程镜像保存在 vault 的 `.lifeos/calendar.ics`（iCalendar 标准格式），任务保存在 `.lifeos/tasks.ics`（VTODO），两者都随 GitHub 同步到其他设备。
+- 桌面端全量同步所有选定日历的历史日程（分页拉取）和所有任务（含已完成），不限于前后一年。
 - 读取日程时优先读本地 ICS，通常是毫秒级；只有手动刷新或后台同步才访问 Google，代理延迟不会影响界面操作。
 - 桌面端刷新时把 Google 日程合并进 ICS；AI 创建的日程先写入 ICS，再尝试回写 Google，失败则进入修改队列，等桌面端处理。
 - 手机端可以直接读 ICS，并可在离线状态下新增日程；新增先写本地 ICS 和队列，随仓库同步回桌面。

@@ -49,14 +49,23 @@ export class LifeOSSettingTab extends PluginSettingTab {
 
     const isDesktop = Platform.isDesktopApp;
     const isAuthed = isDesktop ? this.plugin.auth.isAuthorized() : this.plugin.hasGoogleData();
+    const hasCalendarWrite = isDesktop && this.plugin.auth.hasCalendarWrite();
     const badge = section.createDiv({ cls: "lifeos-status-row" });
-    const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? "is-ok" : "is-off"}` });
+    const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? (isDesktop && !hasCalendarWrite ? "is-off" : "is-ok") : "is-off"}` });
     badge.createSpan({
       text: isDesktop
-        ? (isAuthed ? "已授权" : "未授权")
+        ? (isAuthed
+            ? (hasCalendarWrite ? "已授权（日历可读写）" : "已授权（日历只读）")
+            : "未授权")
         : (isAuthed ? "移动端缓存模式（只读）" : "未同步缓存"),
       cls: "lifeos-status-text",
     });
+    if (isDesktop && isAuthed && !hasCalendarWrite) {
+      section.createEl("p", {
+        cls: "lifeos-placeholder",
+        text: "当前授权只包含 calendar.readonly，只能读取日历。要使用 AI 创建日程或回写日历，请点击下方按钮重新授权；重新授权会追加 calendar.events 权限。",
+      });
+    }
     if (!isDesktop) {
       section.createEl("p", {
         cls: "lifeos-placeholder",
@@ -93,7 +102,9 @@ export class LifeOSSettingTab extends PluginSettingTab {
     // 操作按钮
     const actions = section.createDiv({ cls: "lifeos-settings-actions" });
     const authBtn = actions.createEl("button", {
-      text: isAuthed ? "重新授权" : "授权 Google 账号",
+      text: isAuthed
+        ? (hasCalendarWrite ? "重新授权" : "重新授权（启用日历写入）")
+        : "授权 Google 账号",
       cls: "lifeos-btn mod-cta",
     });
     authBtn.addEventListener("click", async () => {

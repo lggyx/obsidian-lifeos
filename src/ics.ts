@@ -264,3 +264,95 @@ export class IcsStore {
     await this.save(events);
   }
 }
+
+// ==== 任务（VTODO）持久化 ====
+
+export interface IcsTodo {
+  uid: string;
+  title: string;
+  notes?: string;
+  due?: string;
+  completed: boolean;
+  listId: string;
+  listTitle: string;
+}
+
+export const TASKS_ICS_PATH = ".lifeos/tasks.ics";
+
+export function parseTodoIcs(text: string): IcsTodo[] {
+  const lines = text.replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "").split("\n");
+  const out: IcsTodo[] = [];
+  let cur: Partial<IcsTodo> | null = null;
+  for (const line of lines) {
+    if (line === "BEGIN:VTODO") { cur = {}; continue; }
+    if (line === "END:VTODO") {
+      if (cur?.uid && cur.title) {
+        out.push({
+          uid: cur.uid,
+          title: cur.title,
+          notes: cur.notes,
+          due: cur.due,
+          completed: !!cur.completed,
+          listId: cur.listId ?? "",
+          listTitle: cur.listTitle ?? "",
+        });
+      }
+      cur = null;
+      continue;
+    }
+    if (!cur) continue;
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    const keyPart = line.slice(0, colon).toUpperCase();
+    const key = keyPart.split(";")[0];
+    const value = unescapeIcs(line.slice(colon + 1));
+    if (key === "UID") cur.uid = value;
+    else if (key === "SUMMARY") cur.title = value;
+    else if (key === "DESCRIPTION") cur.notes = value;
+    else if (key === "DUE") cur.due = parseIcsDate(keyPart, value);
+    else if (key === "STATUS") cur.completed = value.toUpperCase() === "COMPLETED";
+    else if (key === "X-LIFEOS-LIST") cur.listId = value;
+    else if (key === "X-LIFEOS-LIST-TITLE") cur.listTitle = value;
+  }
+  return out;
+}
+
+export function serializeTodoIcs(todos: IcsTodo[]): string {
+  const lines: string[] = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//LifeOS//Tasks//CN", "CALSCALE:GREGORIAN"];
+  for (const t of todos) {
+    lines.push("BEGIN:VTODO");
+    lines.push(`UID:${t.uid}`);
+    lines.push(`SUMMARY:${escapeIcs(t.title)}`);
+    if (t.notes) lines.push(`DESCRIPTION:${escapeIcs(t.notes)}`);
+    if (t.due) lines.push(`DUE:${formatDateTime(t.due)}`);
+    lines.push(`STATUS:${t.completed ? "COMPLETED" : "NEEDS-ACTION"}`);
+    if (t.listId) lines.push(`X-LIFEOS-LIST:${escapeIcs(t.listId)}`);
+    if (t.listTitle) lines.push(`X-LIFEOS-LIST-TITLE:${escapeIcs(t.listTitle)}`);
+    lines.push("END:VTODO");
+  }
+  lines.push("END:VCALENDAR", "");
+  return lines.flatMap(foldLine).join("\r\n");
+}
+
+export class TodoIcsStore {
+  constructor(private adapter: DataAdapter, private path: string = TASKS_ICS_PATH) {}
+
+  async load(): Promise<IcsTodo[]> {
+    try {
+      const p = normalizePath(this.path);
+      if (!(await this.adapter.exists(p))) return [];
+      return parseTodoIcs(await this.adapter.read(p));
+    } catch {
+      return [];
+    }
+  }
+
+  async save(todos: IcsTodo[]): Promise<void> {
+    const p = normalizePath(this.path);
+    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+    if (dir && !(await this.adapter.exists(dir))) {
+      try { await this.adapter.mkdir(dir); } catch { /* 已存在 */ }
+    }
+    await this.adapter.write(p, serializeTodoIcs(todos));
+  }
+}

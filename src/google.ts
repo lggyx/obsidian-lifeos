@@ -394,6 +394,59 @@ export class GoogleCalendar {
     if (!res.ok) throw new Error(res.data.error?.message ?? `API ${res.status}`);
     return res.data;
   }
+
+
+  /** 创建日历事件（仅在已授权 calendar 写权限时可用） */
+  async insertEvent(data: {
+    title: string;
+    start: string;
+    end?: string;
+    allDay?: boolean;
+    description?: string;
+    location?: string;
+  }): Promise<string> {
+    const token = await this.auth.getAccessToken();
+    const body: any = {
+      summary: data.title,
+      description: data.description || "",
+      location: data.location || "",
+    };
+    if (data.allDay) {
+      body.start = { date: data.start.slice(0, 10) };
+      const end = data.end ? data.end.slice(0, 10) : this.nextDay(data.start.slice(0, 10));
+      body.end = { date: end };
+    } else {
+      body.start = { dateTime: data.start };
+      let end = data.end;
+      if (!end) {
+        const d = new Date(data.start);
+        if (Number.isFinite(d.getTime())) {
+          d.setHours(d.getHours() + 1);
+          end = d.toISOString();
+        }
+      }
+      body.end = { dateTime: end ?? data.start };
+    }
+    const res = await httpJson(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) throw new Error(`创建日程失败: ${res.status} ${res.data?.error?.message ?? ""}`);
+    await this.cache?.invalidateAllRanges?.();
+    return res.data?.id ?? "";
+  }
+
+  private nextDay(dateStr: string): string {
+    const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return dateStr;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
 }
 
 export class GoogleTasks {

@@ -254,6 +254,12 @@ export class GoogleCache {
     this.queueSave();
   }
 
+  /** 清除全部区间事件缓存（新增/删除日程后调用） */
+  invalidateAllRanges(): void {
+    this.data.ranges = {};
+    this.queueSave();
+  }
+
   /** 清除全部缓存（设置变更或手动要求时） */
   clear(): void {
     this.data = { version: 1, ranges: {}, tasks: {} };

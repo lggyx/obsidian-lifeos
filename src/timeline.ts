@@ -378,6 +378,7 @@ export class TimelineView extends ItemView {
         submit();
       }
     });
+    this.addPasteImageHandler(input);
     const btn = row.createEl("button", { text: this.aiBusy ? "思考中…" : "发送", cls: "lifeos-btn mod-cta lifeos-ai-send" });
     btn.disabled = this.aiBusy;
     btn.addEventListener("click", submit);
@@ -1548,7 +1549,6 @@ export class TimelineView extends ItemView {
       attr: { placeholder: "说点什么，比如：记一下今天的会议结论……", rows: "2" },
     });
     input.dataset.lifeosFocus = "ai-input";
-    this.renderAiAttachmentRow(wrap);
     const send = async () => {
       const text = input.value.trim();
       if ((!text && !this.aiAttachments.length) || this.aiBusy) return;
@@ -1568,6 +1568,32 @@ export class TimelineView extends ItemView {
     });
     sendBtn.disabled = this.aiBusy;
     sendBtn.addEventListener("click", () => void send());
+  }
+
+  /** 支持从剪贴板直接粘贴图片到 AI 输入框 */
+  private addPasteImageHandler(input: HTMLTextAreaElement | HTMLInputElement) {
+    input.addEventListener("paste", (ev: Event) => {
+      const e = ev as ClipboardEvent;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const images = items.filter((i) => i.type.startsWith("image/"));
+      if (!images.length) return;
+      e.preventDefault();
+      for (const item of images) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result ?? "");
+          this.aiAttachments.push({
+            filename: `粘贴图片-${Date.now()}.${(file.type.split("/")[1] || "png").replace("jpeg", "jpg")}`,
+            mime: file.type,
+            dataUrl,
+          });
+          new Notice("已添加剪贴板图片");
+        };
+        reader.readAsDataURL(file);
+      }
+    });
   }
 
   /** AI 附件选择行：图片/视频/PDF/文本，读取为 base64 发送 */
@@ -1617,6 +1643,9 @@ export class TimelineView extends ItemView {
   private describeAiAction(action: import("./ai").AiAction): string {
     if (action.type === "append_note") return `追加笔记 ${action.path ?? "03-记录/想法.md"}：${action.content.slice(0, 60)}`;
     if (action.type === "create_note") return `新建笔记 ${action.path}：${action.content.slice(0, 60)}`;
+    if (action.type === "create_event") {
+      return `创建日程：${action.title} @ ${action.start}${action.allDay ? "（全天）" : ""}`;
+    }
     return `新建待办：${action.title}${action.due ? `（截止 ${action.due}）` : ""}${action.notes ? ` — ${action.notes.slice(0, 40)}` : ""}`;
   }
 
@@ -1642,6 +1671,19 @@ export class TimelineView extends ItemView {
               due: action.due,
               quadrant: action.quadrant,
             });
+          } else if (action.type === "create_event") {
+            if (!this.plugin.canWriteGoogle()) {
+              throw new Error("创建日程需要桌面端 Google 日历写权限，请在桌面端操作");
+            }
+            await this.plugin.calendar.insertEvent({
+              title: action.title,
+              start: action.start,
+              end: action.end,
+              allDay: action.allDay,
+              description: action.description,
+              location: action.location,
+            });
+            await this.plugin.refreshMobileSnapshot();
           }
           ok++;
         } catch (e: any) {

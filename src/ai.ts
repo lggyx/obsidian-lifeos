@@ -46,7 +46,8 @@ export interface AiInterpretResult {
 export type AiAction =
   | { type: "append_note"; path?: string; content: string }
   | { type: "create_note"; path: string; content: string }
-  | { type: "create_task"; title: string; notes?: string; due?: string | null; quadrant?: string };
+  | { type: "create_task"; title: string; notes?: string; due?: string | null; quadrant?: string }
+  | { type: "create_event"; title: string; start: string; end?: string; allDay?: boolean; description?: string; location?: string };
 
 export interface AiResult {
   reply: string;
@@ -63,7 +64,8 @@ const SYSTEM_PROMPT = `你是 LifeOS 的个人记录助手，帮助用户把口�
   "actions": [
     { "type": "append_note", "path": "03-记录/想法.md", "content": "整理后的内容" },
     { "type": "create_note", "path": "03-记录/速记/2026-12-12.md", "content": "完整笔记内容" },
-    { "type": "create_task", "title": "任务标题", "notes": "补充说明", "due": "2026-12-20", "quadrant": "1" }
+    { "type": "create_task", "title": "任务标题", "notes": "补充说明", "due": "2026-12-20", "quadrant": "1" },
+    { "type": "create_event", "title": "日程标题", "start": "2026-12-20T15:00:00", "end": "2026-12-20T16:00:00", "description": "备注", "location": "地点" }
   ]
 }
 
@@ -71,10 +73,12 @@ const SYSTEM_PROMPT = `你是 LifeOS 的个人记录助手，帮助用户把口�
 1. 用户说“记一下/记录/备忘”时，默认用 append_note 追加到 03-记录/想法.md；只有用户明确要求新笔记时才用 create_note。
 2. 用户说要“做/提醒我/待办/任务”时用 create_task，due 只填 YYYY-MM-DD 或 null；quadrant 可选 "1"-"4" 或 "inbox"，不确定就给 "inbox"。
    - due 必须是今天或未来日期（“周五前”“下周”等按当前日期推算），除非用户明确说要过去某天。
-3. 不要编造用户没说的内容；content 保持简洁，必要时用列表。
-4. 没有可执行动作时 actions 返回空数组，只回复文字。
-5. 所有内容使用中文（用户原文是其他语言时保持原文）。
-6. 如果用户上传了图片/PDF/视频，先理解附件内容，再结合用户文字执行动作；在 content/notes 中概括附件要点，不要说“见附件”。`;
+3. 只有用户明确说“日程/会议/约/安排到日历”时用 create_event；时间建议 YYYY-MM-DDTHH:mm:ss（本地时间），全天事件用 YYYY-MM-DD 且 allDay=true；未给结束时间时按 1 小时推算。
+4. 用户只是说“提醒我做/待办”时用 create_task，不要用 create_event。
+5. 不要编造用户没说的内容；content 保持简洁，必要时用列表。
+6. 没有可执行动作时 actions 返回空数组，只回复文字。
+7. 所有内容使用中文（用户原文是其他语言时保持原文）。
+8. 如果用户上传了图片/PDF/视频，先理解附件内容，再结合用户文字执行动作；在 content/notes 中概括附件要点，不要说“见附件”。`;
 
 export class AiClient {
   constructor(private getConfig: () => AiConfig) {}
@@ -170,6 +174,25 @@ export class AiClient {
               content: { type: "string", description: "完整笔记内容（Markdown）" },
             },
             required: ["path", "content"],
+          },
+        },
+      },
+      {
+        type: "function",
+        function: {
+          name: "create_event",
+          description: "创建 Google 日历日程。仅当用户明确说“日程/会议/约/安排到日历”时使用。需要日历写权限。",
+          parameters: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "日程标题" },
+              start: { type: "string", description: "开始时间 YYYY-MM-DDTHH:mm:ss（本地时间）；全天用 YYYY-MM-DD" },
+              end: { type: "string", description: "结束时间 YYYY-MM-DDTHH:mm:ss；不填默认 1 小时" },
+              allDay: { type: "boolean", description: "是否全天事件" },
+              description: { type: "string", description: "备注" },
+              location: { type: "string", description: "地点" },
+            },
+            required: ["title", "start"],
           },
         },
       },
@@ -273,6 +296,17 @@ function normalizeAction(a: any): AiAction | null {
   if (a.type === "create_note" && typeof a.path === "string" && typeof a.content === "string") {
     return { type: "create_note", path: a.path, content: a.content };
   }
+  if (a.type === "create_event" && typeof a.title === "string" && typeof a.start === "string") {
+    return {
+      type: "create_event",
+      title: a.title.trim(),
+      start: a.start,
+      end: typeof a.end === "string" ? a.end : undefined,
+      allDay: !!a.allDay,
+      description: typeof a.description === "string" ? a.description : undefined,
+      location: typeof a.location === "string" ? a.location : undefined,
+    };
+  }
   if (a.type === "create_task" && typeof a.title === "string" && a.title.trim()) {
     return {
       type: "create_task",
@@ -293,6 +327,17 @@ export function toolCallToAction(call: AiToolCall): AiAction | null {
   }
   if (call.name === "create_note" && typeof a.path === "string" && typeof a.content === "string") {
     return { type: "create_note", path: a.path, content: a.content };
+  }
+  if (call.name === "create_event" && typeof a.title === "string" && typeof a.start === "string") {
+    return {
+      type: "create_event",
+      title: a.title.trim(),
+      start: a.start,
+      end: typeof a.end === "string" ? a.end : undefined,
+      allDay: !!a.allDay,
+      description: typeof a.description === "string" ? a.description : undefined,
+      location: typeof a.location === "string" ? a.location : undefined,
+    };
   }
   if (call.name === "create_task" && typeof a.title === "string" && a.title.trim()) {
     const due = typeof a.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.due) ? a.due : null;

@@ -329,12 +329,10 @@ export class TimelineView extends ItemView {
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
 
-    // 本月月历
-    const monthSec = this.ovSection(wrap, "本月", "lifeos-card-month");
+    // 底部：本月月历 + AI 录入（并排，月历更紧凑）
+    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom" });
+    const monthSec = this.ovSection(bottom, "本月", "lifeos-card-month");
     this.renderOverviewMonth(monthSec);
-
-    // 底部：AI 录入
-    const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom lifeos-ov-bottom-single" });
     const aiSec = this.ovSection(bottom, "AI 录入", "lifeos-card-ai");
     this.renderAiQuickCard(aiSec);
   }

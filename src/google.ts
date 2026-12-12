@@ -318,11 +318,18 @@ export class GoogleAuth {
 }
 
 export class GoogleCalendar {
+  private lastFetchFallback = false;
+
   constructor(
     private auth: GoogleAuth,
     private cache?: GoogleCache,
     private ics?: IcsStore,
   ) {}
+
+  /** 上一次拉取是否回退到了本地 ICS（代理断开等） */
+  didFallback(): boolean {
+    return this.lastFetchFallback;
+  }
 
   async listCalendars(): Promise<Array<{ id: string; summary: string }>> {
     const data = await this.api("https://www.googleapis.com/calendar/v3/users/me/calendarList");
@@ -351,6 +358,7 @@ export class GoogleCalendar {
     force = false,
   ): Promise<CalendarEvent[]> {
     if (!calendarIds.length) calendarIds = ["primary"];
+    this.lastFetchFallback = false;
 
     // 本地优先：优先读 vault 里的 ICS 镜像，桌面端强制刷新时才访问 Google
     if (this.ics) {
@@ -401,7 +409,10 @@ export class GoogleCalendar {
       // 代理断开/离线时回退到本地 ICS 镜像，保证界面可用
       if (this.ics) {
         const local = await this.ics.getRange(start, end);
-        if (local.length || await this.ics.hasData()) return local;
+        if (local.length || await this.ics.hasData()) {
+          this.lastFetchFallback = true;
+          return local;
+        }
       }
       throw e;
     }
@@ -444,7 +455,12 @@ export class GoogleCalendar {
       const end = data.end ? data.end.slice(0, 10) : this.nextDay(data.start.slice(0, 10));
       body.end = { date: end };
     } else {
-      body.start = { dateTime: data.start };
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const normalize = (s: string): string => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        const d = new Date(s);
+        return Number.isFinite(d.getTime()) ? d.toISOString() : s;
+      };
       let end = data.end;
       if (!end) {
         const d = new Date(data.start);
@@ -453,7 +469,8 @@ export class GoogleCalendar {
           end = d.toISOString();
         }
       }
-      body.end = { dateTime: end ?? data.start };
+      body.start = { dateTime: normalize(data.start), timeZone: tz };
+      body.end = { dateTime: normalize(end ?? data.start), timeZone: tz };
     }
     const res = await httpJson(
       `https://www.googleapis.com/calendar/v3/calendars/primary/events`,

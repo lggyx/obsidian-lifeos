@@ -86,7 +86,7 @@ export function serializeIcs(events: IcsEvent[]): string {
     out.push("END:VEVENT");
   }
   out.push("END:VCALENDAR", "");
-  return out.join("\r\n");
+  return out.flatMap(foldLine).join("\r\n");
 }
 
 /** 把 Google 事件转成 ICS 事件（UID 优先用 iCalUID） */
@@ -140,9 +140,25 @@ function formatDateOnly(iso: string): string {
 }
 
 function formatDateTime(iso: string): string {
+  // 统一用 UTC（带 Z）写出，避免不同设备时区把同一日程读成不同时间
   const d = new Date(iso);
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}` +
-    `T${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}` +
+    `T${String(d.getUTCHours()).padStart(2, "0")}${String(d.getUTCMinutes()).padStart(2, "0")}${String(d.getUTCSeconds()).padStart(2, "0")}Z`;
+}
+
+/** ICS 行折行（RFC 5545 建议每行不超过 75 字节） */
+function foldLine(line: string): string[] {
+  if (line.length <= 73) return [line];
+  const out: string[] = [];
+  let rest = line;
+  out.push(rest.slice(0, 73));
+  rest = rest.slice(73);
+  while (rest.length > 72) {
+    out.push(" " + rest.slice(0, 72));
+    rest = rest.slice(72);
+  }
+  if (rest) out.push(" " + rest);
+  return out;
 }
 
 function escapeIcs(s: string): string {

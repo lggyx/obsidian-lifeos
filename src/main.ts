@@ -455,7 +455,10 @@ export default class LifeOSPlugin extends Plugin {
         } catch { /* 单个列表失败跳过 */ }
       }
       await this.cache.writeMobileSnapshot(events, taskLists);
-      await this.ics.mergeRemote(events, true);
+      // 只有 Google 拉取完整且未回退时才允许替换镜像；失败/截断时只做合并，绝不删旧事件
+      const fellBack = this.calendar.didFallback();
+      const complete = !fellBack && events.length < 2500;
+      await this.ics.mergeRemote(events, complete);
     } catch (e) {
       console.error("[lifeos] 移动端快照更新失败", e);
     }

@@ -21,6 +21,8 @@ const DEFAULT_IGNORES = [
   ".obsidian/plugins/lifeos/cache.json",
   // 审计日志：本地记录，不同步（避免每次同步写日志又触发下次同步）
   "AUDIT-LOG.jsonl",
+  // 数据备份：本地保留，不进入 GitHub
+  ".lifeos/backups/",
 ];
 
 /** 纯 JS SHA-1（移动端无 Node crypto） */

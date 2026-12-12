@@ -36,7 +36,9 @@ export class MergeConflictModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     const item = this.conflicts[this.current];
-    this.currentResolved = this.defaultResolution(item);
+    // 回显已保存过的决策，翻页不丢失
+    const saved = this.decisions.find((d) => d.path === item.path);
+    this.currentResolved = saved ? saved.resolved : this.defaultResolution(item);
 
     // 顶部导航
     const nav = contentEl.createDiv({ cls: "lifeos-merge-nav" });
@@ -189,6 +191,10 @@ export class MergeConflictModal extends Modal {
     }
     const decisions = [...this.decisions];
     this.close();
-    this.onSave(decisions);
+    try {
+      await this.onSave(decisions);
+    } catch {
+      // 错误提示由 onSave 负责，窗口保持关闭
+    }
   }
 }

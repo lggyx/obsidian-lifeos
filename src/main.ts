@@ -91,6 +91,8 @@ export default class LifeOSPlugin extends Plugin {
   private syncTimer: number | null = null;
   /** 本轮待解决的冲突（供“继续解决”按钮使用） */
   pendingConflicts: ConflictItem[] = [];
+  /** 触发冲突时正在使用的同步模式，解决后按原模式继续 */
+  private pendingSyncMode: SyncMode = "two-way";
 
   async onload() {
     await this.loadSettings();
@@ -570,7 +572,7 @@ export default class LifeOSPlugin extends Plugin {
     if (this.syncing) throw new Error("正在同步中，请稍候");
     if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
 
-    // 自动同步时若上轮冲突尚未解决，只重开合并窗口，不重算计划
+    // 上轮冲突尚未解决：只重开合并窗口，不重算计划
     if (this.pendingConflicts.length) {
       this.openMergeModal();
       return null;
@@ -603,43 +605,18 @@ export default class LifeOSPlugin extends Plugin {
         if (!proceed) return null;
       }
 
-      // 单向模式：只保留该方向的操作
+      // 单向模式：只保留该方向的操作。冲突一律交给用户弹窗决定，不再静默选边。
       if (effectiveMode === "push-only") {
-        // 只推本地：忽略远端变更拉取与本地移除，冲突交给用户决定用本地覆盖
         plan.pull = [];
         plan.localRemove = [];
-        if (plan.conflicts.length) {
-          // 冲突默认采用本地，仍走确认后推送
-          for (const c of plan.conflicts) {
-            const text = c.localContent;
-            if (text === null) {
-              plan.remoteRemove.push(c.path);
-            } else {
-              plan.upload.push({ path: c.path, content: Buffer.from(text, "utf-8") });
-            }
-          }
-          plan.conflicts = [];
-        }
       } else if (effectiveMode === "pull-only") {
-        // 只拉远端：忽略本地上传与远端删除
         plan.upload = [];
         plan.remoteRemove = [];
-        if (plan.conflicts.length) {
-          // 冲突默认采用远端
-          for (const c of plan.conflicts) {
-            const text = c.remoteContent;
-            if (text === null) {
-              plan.localRemove.push(c.path);
-            } else {
-              plan.pull.push({ path: c.path, remoteSha: await this.remoteShaFor(c.path, plan.remoteHead) });
-            }
-          }
-          plan.conflicts = [];
-        }
       }
 
       if (plan.conflicts.length > 0) {
         this.pendingConflicts = plan.conflicts;
+        this.pendingSyncMode = effectiveMode;
         this.openMergeModal();
         return null;
       }
@@ -659,26 +636,51 @@ export default class LifeOSPlugin extends Plugin {
     return snap.files.get(path)?.sha ?? "";
   }
 
-  /** 合并窗口回调：用户处理完冲突后，应用决策并推送 */
+  /** 合并窗口回调：用户处理完冲突后，按原同步模式应用决策并继续 */
   private onMergeSave = async (decisions: SyncDecision[]) => {
+    const mode = this.pendingSyncMode;
     this.pendingConflicts = [];
-    const plan = await this.planner.plan(this.settings.lastSyncedCommit || null);
-    // 用用户决策覆盖对应文件的 upload 内容
+    const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, mode);
+    // 单向模式只保留该方向的操作
+    if (mode === "push-only") {
+      plan.pull = [];
+      plan.localRemove = [];
+    } else if (mode === "pull-only") {
+      plan.upload = [];
+      plan.remoteRemove = [];
+    }
+    // 用用户决策覆盖对应文件
     const decisionMap = new Map(decisions.map((d) => [d.path, d.resolved]));
     const upload = plan.upload.filter((u) => !decisionMap.has(u.path));
+    const pull = plan.pull.filter((p) => !decisionMap.has(p.path));
     for (const [path, resolved] of decisionMap) {
+      if (mode === "pull-only") {
+        // 只拉模式：决策写回本地，不推送
+        if (resolved === null) {
+          plan.localRemove.push(path);
+        } else {
+          const copyPath = await this.writeResolvedToVault(path, resolved);
+          new Notice(`已写入本地：${copyPath}`);
+          void copyPath;
+        }
+        continue;
+      }
       if (resolved === null) {
-        // 用户选择删除：本地移除 + 远端删除
         plan.remoteRemove.push(path);
-        plan.localRemove.push(path);
+        if (mode !== "push-only") plan.localRemove.push(path);
       } else {
         upload.push({ path, content: Buffer.from(resolved, "utf-8") });
+        if (mode !== "push-only") {
+          await this.writeVaultBinary(path, Buffer.from(resolved, "utf-8"));
+        }
       }
     }
     plan.upload = upload;
+    plan.pull = pull;
+    plan.conflicts = [];
     this.syncing = true;
     try {
-      const sha = await this.pushPlan(plan);
+      const sha = await this.pushPlan(plan, mode === "pull-only");
       new Notice(sha ? `同步成功 ${sha.slice(0, 7)}` : "没有需要同步的改动");
     } catch (e: any) {
       new Notice(`推送失败：${e.message}`);
@@ -686,8 +688,15 @@ export default class LifeOSPlugin extends Plugin {
     } finally {
       this.syncing = false;
       this.refreshViews();
+      this.dataState?.refreshSoon();
     }
   };
+
+  /** 把用户决策的冲突结果写入 vault（文本走 vault API，保持索引一致） */
+  private async writeResolvedToVault(path: string, text: string): Promise<string> {
+    await this.writeVaultBinary(path, Buffer.from(text, "utf-8"));
+    return path;
+  }
 
   /** 执行推送：先应用远端改动到本地，然后原子提交本地改动 */
   private async pushPlan(plan: {

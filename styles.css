@@ -1810,3 +1810,23 @@
   .lifeos-ov-secondary { grid-template-columns: 1fr; }
   .lifeos-ov-repo-wide .lifeos-repo-body { grid-template-columns: 1fr; }
 }
+
+/* 概览 C 版：左时间、右行动与状态 */
+.lifeos-ov-two-col {
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
+  align-items: start;
+}
+.lifeos-ov-left,
+.lifeos-ov-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.lifeos-ov-left .lifeos-section,
+.lifeos-ov-right .lifeos-section { margin-bottom: 0; }
+.lifeos-ov-left .lifeos-card-month { max-width: 540px; }
+@media (max-width: 820px) {
+  .lifeos-ov-two-col { grid-template-columns: 1fr; }
+  .lifeos-ov-left .lifeos-card-month { max-width: none; }
+}

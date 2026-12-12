@@ -307,24 +307,25 @@ export class TimelineView extends ItemView {
       card.createEl("span", { cls: "lifeos-stat-foot", text: "加载中…" });
     }
 
-    // 第一行：今日时间轴 + AI 录入（行动优先）
-    const main = wrap.createDiv({ cls: "lifeos-ov-main" });
-    const timeline = this.ovSection(main, "今日时间轴", "lifeos-card-timeline");
+    // 左右双栏：左侧时间信息，右侧行动与状态
+    const main = wrap.createDiv({ cls: "lifeos-ov-main lifeos-ov-two-col" });
+    const left = main.createDiv({ cls: "lifeos-ov-left" });
+    const right = main.createDiv({ cls: "lifeos-ov-right" });
+
+    // 左栏：今日时间轴 + 本月月历
+    const timeline = this.ovSection(left, "今日时间轴", "lifeos-card-timeline");
     const timelineBody = timeline.createDiv({ cls: "lifeos-timeline-list" });
     void this.renderOverviewTimeline(timelineBody, statEls["lifeos-stat-cal"]);
-    const aiSec = this.ovSection(main, "AI 录入", "lifeos-card-ai");
-    this.renderAiQuickCard(aiSec);
-
-    // 第二行：本月月历 + 待办优先级（时间与任务）
-    const secondary = wrap.createDiv({ cls: "lifeos-ov-secondary" });
-    const monthSec = this.ovSection(secondary, "本月", "lifeos-card-month");
+    const monthSec = this.ovSection(left, "本月", "lifeos-card-month");
     this.renderOverviewMonth(monthSec);
-    const quad = this.ovSection(secondary, "待办优先级", "lifeos-card-quad");
+
+    // 右栏：AI 录入 + 待办优先级 + 仓库近况
+    const aiSec = this.ovSection(right, "AI 录入", "lifeos-card-ai");
+    this.renderAiQuickCard(aiSec);
+    const quad = this.ovSection(right, "待办优先级", "lifeos-card-quad");
     const quadBody = quad.createDiv({ cls: "lifeos-mini-quad" });
     void this.renderMiniQuadrants(quadBody, statEls["lifeos-stat-task"]);
-
-    // 底部：仓库近况（系统状态，横向占满）
-    const repo = this.ovSection(wrap, "仓库近况", "lifeos-card-repo lifeos-ov-repo-wide");
+    const repo = this.ovSection(right, "仓库近况", "lifeos-card-repo");
     const repoBody = repo.createDiv({ cls: "lifeos-repo-body" });
     void this.renderRepoOverview(repoBody, statEls["lifeos-stat-git"]);
 

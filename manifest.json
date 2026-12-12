@@ -1,7 +1,7 @@
 {
   "id": "lifeos",
   "name": "LifeOS",
-  "version": "0.3.18",
+  "version": "0.3.19",
   "minAppVersion": "1.5.0",
   "description": "个人 LifeOS 可视化面板：Google 日程与待办、GitHub 同步、项目甘特图、画板、四象限和 AI 记录。",
   "author": "lggyx",

@@ -551,26 +551,78 @@ export class TimelineView extends ItemView {
       statEl.setText(String(tasks.length));
       const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
       if (foot) foot.setText(listId ? "待完成" : "无任务列表");
-      const groups: Array<[string, string]> = [["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"]];
-      const counts = new Map<string, number>();
-      for (const t of tasks) {
-        const q = this.plugin.settings.taskQuadrants[t.id] ?? "inbox";
-        counts.set(q, (counts.get(q) ?? 0) + 1);
-      }
       if (!tasks.length) {
         container.createEl("div", { cls: "lifeos-placeholder", text: "没有待办 ✨" });
         return;
       }
+      const groups: Array<[string, string]> = [["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"]];
+      const byQ = new Map<string, typeof tasks>();
+      byQ.set("inbox", []);
+      for (const [q] of groups) byQ.set(q, []);
+      for (const t of tasks) {
+        const q = this.plugin.settings.taskQuadrants[t.id];
+        const zone = q && ["1", "2", "3", "4", "inbox"].includes(q) ? q : "inbox";
+        byQ.get(zone)!.push(t);
+      }
+
+      const makeTaskRow = (block: HTMLElement, t: (typeof tasks)[number], listIdValue: string) => {
+        const row = block.createDiv({ cls: "lifeos-mini-task" });
+        const check = row.createEl("button", { cls: "lifeos-mini-task-check", attr: { title: "标记完成" } });
+        void check;
+        check.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          row.addClass("is-done");
+          try {
+            await this.plugin.queueTaskMutation("complete", listIdValue, t.id);
+            const current = Number(statEl.textContent ?? "0");
+            if (Number.isFinite(current) && current > 0) statEl.setText(String(current - 1));
+            row.remove();
+          } catch {
+            row.removeClass("is-done");
+          }
+        });
+        const title = row.createSpan({ cls: "lifeos-mini-task-title", text: t.title });
+        if (t.due) row.createSpan({ cls: "lifeos-mini-task-due", text: t.due.slice(5, 10) });
+        title.addEventListener("click", () => {
+          this.selectedTaskId = t.id;
+          this.tab = "todos";
+          void this.render();
+        });
+      };
+
       const grid = container.createDiv({ cls: "lifeos-mini-quad-grid" });
       for (const [q, label] of groups) {
-        const cell = grid.createDiv({ cls: `lifeos-mini-quad-cell q-${q}` });
-        cell.createEl("span", { cls: "lifeos-mini-quad-num", text: String(counts.get(q) ?? 0) });
-        cell.createEl("span", { cls: "lifeos-mini-quad-label", text: label });
+        const list = byQ.get(q)!;
+        const block = grid.createDiv({ cls: `lifeos-mini-quad-block q-${q}` });
+        const head = block.createDiv({ cls: "lifeos-mini-quad-head" });
+        head.createEl("span", { cls: "lifeos-mini-quad-label", text: label });
+        head.createEl("span", { cls: "lifeos-mini-quad-count", text: String(list.length) });
+        const body = block.createDiv({ cls: "lifeos-mini-quad-tasks" });
+        if (!list.length) {
+          body.createEl("div", { cls: "lifeos-mini-empty", text: "—" });
+        } else {
+          for (const t of list.slice(0, 2)) makeTaskRow(body, t, listId!);
+          if (list.length > 2) body.createEl("div", { cls: "lifeos-mini-more", text: `+${list.length - 2} 项` });
+        }
       }
-      const inboxN = counts.get("inbox") ?? 0;
-      container.createEl("div", {
-        cls: "lifeos-mini-quad-inbox",
-        text: `未分类 ${inboxN} 项 · 到「待办」页归类`,
+
+      const inbox = byQ.get("inbox")!;
+      if (inbox.length) {
+        const block = container.createDiv({ cls: "lifeos-mini-inbox-block" });
+        const head = block.createDiv({ cls: "lifeos-mini-quad-head" });
+        head.createEl("span", { cls: "lifeos-mini-quad-label", text: "未分类" });
+        head.createEl("span", { cls: "lifeos-mini-quad-count", text: String(inbox.length) });
+        for (const t of inbox.slice(0, 2)) makeTaskRow(block, t, listId!);
+        if (inbox.length > 2) block.createEl("div", { cls: "lifeos-mini-more", text: `+${inbox.length - 2} 项` });
+      }
+
+      const footLink = container.createDiv({ cls: "lifeos-mini-quad-foot" });
+      footLink.createEl("span", { text: "点击标题可在待办页选中" });
+      const all = footLink.createEl("button", { text: "查看全部待办 →", cls: "lifeos-btn" });
+      all.addEventListener("click", () => {
+        this.selectedTaskId = null;
+        this.tab = "todos";
+        void this.render();
       });
     } catch (e: any) {
       container.createEl("div", { cls: "lifeos-placeholder", text: `加载失败：${e.message}` });

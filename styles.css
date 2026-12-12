@@ -1830,3 +1830,83 @@
   .lifeos-ov-two-col { grid-template-columns: 1fr; }
   .lifeos-ov-left .lifeos-card-month { max-width: none; }
 }
+
+/* 概览待办：显示具体任务 */
+.lifeos-mini-quad-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
+.lifeos-mini-quad-block {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+  padding: 7px 8px;
+  min-height: 64px;
+}
+.lifeos-mini-quad-block.q-1 { border-left: 3px solid #e5484d; }
+.lifeos-mini-quad-block.q-2 { border-left: 3px solid #2f7ef0; }
+.lifeos-mini-quad-block.q-3 { border-left: 3px solid #e0861a; }
+.lifeos-mini-quad-block.q-4 { border-left: 3px solid #8a90a0; }
+.lifeos-mini-quad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.lifeos-mini-quad-label { font-size: 0.76em; color: var(--text-muted); }
+.lifeos-mini-quad-count {
+  font-size: 0.74em;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  border-radius: 99px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+.lifeos-mini-quad-tasks { display: flex; flex-direction: column; gap: 3px; }
+.lifeos-mini-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 0;
+}
+.lifeos-mini-task-check {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  border: 1.4px solid var(--text-faint);
+  border-radius: 4px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.lifeos-mini-task-check:hover { border-color: var(--text-success, #7fb069); }
+.lifeos-mini-task.is-done { opacity: 0.4; }
+.lifeos-mini-task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78em;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lifeos-mini-task-title:hover { color: var(--interactive-accent); }
+.lifeos-mini-task-due { font-size: 0.65em; color: var(--text-faint); flex: 0 0 auto; }
+.lifeos-mini-empty { font-size: 0.72em; color: var(--text-faint); }
+.lifeos-mini-more { font-size: 0.68em; color: var(--text-faint); margin-top: 2px; }
+.lifeos-mini-inbox-block {
+  margin-top: 6px;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+.lifeos-mini-quad-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.7em;
+  color: var(--text-faint);
+}
+.lifeos-mini-quad-foot .lifeos-btn { padding: 2px 8px; font-size: 0.9em; }

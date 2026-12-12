@@ -1,8 +1,8 @@
 # obsidian-lifeos
 
-按个人使用习惯定制的 Obsidian LifeOS 插件，提供侧栏仪表盘、Google 日历与待办、仓库笔记快捷入口、收集箱统计和 GitHub 同步。
+按个人使用习惯定制的 Obsidian LifeOS 插件，提供统一可视化面板、Google 日历与待办、GitHub 同步和 AI 记录助手。
 
-> 当前版本为 0.1.0，功能与同步逻辑仍在完善中，暂不适合直接作为通用插件分发。
+> 当前版本为 0.3.15。插件仓库公开用于分发源码与 Release；个人 vault 仓库保持私有。
 
 ## 配置教程
 
@@ -11,18 +11,16 @@
 
 ## 功能
 
-- 侧栏 LifeOS 仪表盘：显示日期、今日日程、待办、快速入口和收集箱数量。
-- 变更详情：逐文件查看本地与远端差异，文本文件支持逐行 diff。
-- 仅支持桌面端（依赖 Node.js 文件系统与本地 OAuth 回调服务）。
-- Google Calendar：通过 OAuth 授权，读取所选日历的今日日程。
-- Google Tasks：读取待办并在 Obsidian 中标记完成；该操作会修改 Google Tasks 中的任务。
-- GitHub 同步：通过 GitHub Git Data API 将 vault 变更和删除推送到指定分支，可选择定时自动同步。
-- 快捷入口：打开想法速记、项目索引、组织索引、个人档案、项目库和时间线。
+- 统一 LifeOS 面板：概览、待办四象限、日/周/月/年时间视图、项目甘特图、画板预览、会议、AI 录入。
+- 概览数据面板：今日日程时间轴、待办优先级统计、仓库近况与同步状态。
+- Google 日历与待办：桌面 OAuth 授权读取；待办截止时间会进入时间轴；支持本地缓存与离线修改队列。
+- GitHub 同步：三方合并、只推送、只拉取、变更详情与远端更新时间保护；支持定时同步与模式配置。
+- 移动端：只读展示 Google 快照，改动进入队列由桌面端回写；桌面/移动均使用 Obsidian 官方 API。
 
 ## 环境要求
 
 - Obsidian 1.5.0 或更高版本。
-- Node.js 和 npm，用于安装依赖与构建。
+- Node.js 和 npm，仅用于在电脑上构建插件；通过 BRAT 安装无需本地构建。
 - Google 功能需要桌面环境中的 OAuth 授权流程（移动端不支持授权，见下方移动端说明）。
 - GitHub 同步需要 fine-grained Personal Access Token，授予目标仓库 **Contents: Read and write** 权限。
 
@@ -42,7 +40,6 @@
 - 用户明确说“日程/会议/安排到日历”时，AI 会生成创建日程动作；需要 Google 日历写权限（当前授权范围是只读，实际创建会被 Google 拒绝）。不重新授权的情况下，会退化为带时间的待办提醒，同样会显示在时间轴。
 - 支持追加笔记（默认 `03-记录/想法.md`）、新建笔记、创建 Google 待办（含截止日期与象限）。
 - 桌面端直接写 Google Tasks；移动端写入修改队列，随 GitHub 同步后由桌面端回写。
-- 日历事件创建需要更高权限，当前未开放。
 - 注意：你输入的文本会发送到你配置的 AI 服务商，API Key 只存在本机插件配置中。
 
 ### 通过 BRAT 安装（手机/桌面均可）
@@ -55,7 +52,7 @@
 
 插件已改为使用 Obsidian 官方 API（Vault Adapter + requestUrl），桌面与移动端都可以加载。移动端目前的能力边界：
 
-- 可用：GitHub 同步、项目组织甘特图、画板预览、会议笔记、随想与多行速记本、四象限待办界面。
+- 可用：GitHub 同步、项目组织甘特图、画板预览、会议笔记、四象限待办界面、AI 录入。
 - Google 日历/待办：移动端不支持 OAuth 授权，但可以只读展示。桌面端授权后会把近 90 天到未来一年的日历与待办快照写入 vault 的 `.lifeos/google-cache.json`，随 GitHub 同步到手机；手机端读该快照展示，勾选完成任务等写操作仍需在桌面端进行。桌面端启动约 5 秒后会自动刷新快照。
 - 安装方式：把 `main.js`、`manifest.json`、`styles.css` 复制到手机 vault 的 `.obsidian/plugins/lifeos/` 目录（Android 可用文件管理器，iOS 通过「文件」App 拷入 Obsidian 文件夹），然后在 Obsidian 移动端「设置 → 第三方插件」中启用。注意从 GitHub 下载 Release 附件或自行构建，手机上没有构建环境。
 
@@ -76,7 +73,7 @@ npm run build
 - `manifest.json`
 - `styles.css`
 
-首次加载时仪表盘会打开在左侧边栏（与文件导航同一栏），也可以通过功能区图标或“打开 LifeOS”命令打开，之后可自由拖动到任意位置。
+首次加载会打开统一 LifeOS 面板，默认停在概览页；可通过功能区图标或“打开 LifeOS”命令调出，之后可自由拖动到任意位置。
 
 仓库的 `npm run deploy` 是作者机器上的快捷部署命令，会构建并复制到固定的本地 vault，然后调用本机 Obsidian CLI 重载插件。其他环境请修改 `package.json` 中的 vault 路径后再使用。
 

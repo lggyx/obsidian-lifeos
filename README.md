@@ -33,7 +33,7 @@
 
 ### AI 助手
 
-插件内置 AI 页签，调用 OpenAI 兼容的 Chat Completions 接口（OpenAI / DeepSeek / OpenRouter / 本地代理等）。在设置页填写接口地址、API Key 和模型后，可以用自然语言记录笔记或创建待办：
+插件内置 AI 录入，调用 OpenAI 兼容的 Chat Completions 接口（OpenAI / DeepSeek / OpenRouter / 本地代理等）。概览页提供 AI 录入卡片；在设置页填写接口地址、API Key 和模型后，可以用自然语言记录笔记或创建待办：
 
 - 模型只负责把话整理成动作，执行前会在面板中列出待执行操作，需要你点“执行”确认。
 - 支持随消息附加图片、PDF、视频、文本等文件，也支持直接把剪贴板图片粘贴到输入框；模型会读取内容再整理，是否支持某种文件取决于你配置的模型。

@@ -15,7 +15,7 @@ import type { AiAttachment } from "./ai";
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings" | "ai";
+type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -173,7 +173,6 @@ export class TimelineView extends ItemView {
       case "projects": await this.renderProjectsTab(root); break;
       case "canvas": await this.renderCanvasTab(root); break;
       case "meetings": await this.renderMeetingsTab(root); break;
-      case "ai": await this.renderAiTab(root); break;
     }
     this.forceNext = false;
 
@@ -213,7 +212,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"], ["ai", "AI"],
+      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -1624,82 +1623,6 @@ export class TimelineView extends ItemView {
 
 
   // ============ AI 页签 ============
-  private async renderAiTab(root: HTMLElement) {
-    const wrap = root.createDiv({ cls: "lifeos-tl-body lifeos-ai" });
-    wrap.createEl("h3", { text: "AI 助手", cls: "lifeos-tl-heading" });
-    wrap.createEl("p", {
-      cls: "lifeos-ov-sub",
-      text: "用自然语言记录笔记和待办，AI 只负责整理，执行前会先让你确认。",
-    });
-
-    if (!this.plugin.ai.isConfigured()) {
-      const box = wrap.createDiv({ cls: "lifeos-ai-setup" });
-      box.createEl("div", { cls: "lifeos-placeholder", text: "还没有配置 AI 接口。请到设置页填写接口地址、API Key 和模型。" });
-      box.createEl("button", { text: "打开设置", cls: "lifeos-btn mod-cta" }).addEventListener("click", () => {
-        (this.app as any).setting.open();
-        (this.app as any).setting.openTabById("lifeos");
-      });
-      return;
-    }
-
-    // 对话记录
-    const chat = wrap.createDiv({ cls: "lifeos-ai-chat" });
-    if (!this.aiMessages.length) {
-      chat.createEl("div", {
-        cls: "lifeos-placeholder",
-        text: "示例：记一下，明天下午三点和设计组开会；或者：提醒我周五前交报价单。",
-      });
-    }
-    for (const msg of this.aiMessages) {
-      const bubble = chat.createDiv({ cls: `lifeos-ai-msg is-${msg.role}` });
-      bubble.createEl("div", { cls: "lifeos-ai-msg-role", text: msg.role === "user" ? "你" : "AI" });
-      bubble.createEl("div", { cls: "lifeos-ai-msg-text", text: msg.content });
-    }
-
-    // 待确认动作
-    if (this.aiPending.length) {
-      const proposal = chat.createDiv({ cls: "lifeos-ai-proposal" });
-      proposal.createEl("div", { cls: "lifeos-ai-proposal-title", text: `待执行操作（${this.aiPending.length}）` });
-      for (const action of this.aiPending) {
-        proposal.createEl("div", { cls: "lifeos-ai-action", text: this.describeAiAction(action) });
-      }
-      const row = proposal.createDiv({ cls: "lifeos-ai-proposal-actions" });
-      const runBtn = row.createEl("button", { text: "执行", cls: "lifeos-btn mod-cta" });
-      runBtn.disabled = this.aiBusy;
-      runBtn.addEventListener("click", () => void this.executeAiActions());
-      row.createEl("button", { text: "取消", cls: "lifeos-btn" }).addEventListener("click", () => {
-        this.aiPending = [];
-        void this.render();
-      });
-    }
-
-    // 输入区
-    const inputRow = wrap.createDiv({ cls: "lifeos-ai-input-row" });
-    const input = inputRow.createEl("textarea", {
-      cls: "lifeos-ai-input",
-      attr: { placeholder: "说点什么，比如：记一下今天的会议结论……", rows: "2" },
-    });
-    input.dataset.lifeosFocus = "ai-input";
-    const send = async () => {
-      const text = input.value.trim();
-      if ((!text && !this.aiAttachments.length) || this.aiBusy) return;
-      const atts = this.aiAttachments.length;
-      input.value = "";
-      await this.sendAiText(text || `请分析这 ${atts} 个附件`);
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        void send();
-      }
-    });
-    const sendBtn = inputRow.createEl("button", {
-      text: this.aiBusy ? "思考中…" : "发送",
-      cls: "lifeos-btn mod-cta lifeos-ai-send",
-    });
-    sendBtn.disabled = this.aiBusy;
-    sendBtn.addEventListener("click", () => void send());
-  }
 
   /** 支持从剪贴板直接粘贴图片到 AI 输入框 */
   private addPasteImageHandler(input: HTMLTextAreaElement | HTMLInputElement) {

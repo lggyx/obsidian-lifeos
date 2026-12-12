@@ -1,5 +1,6 @@
 import { Notice, Platform, requestUrl } from "obsidian";
 import type { GoogleCache } from "./cache";
+import type { IcsStore } from "./ics";
 
 // 默认 token 存储 key（localStorage，不写入 vault）
 const TOKEN_KEY = "lifeos.google.token";
@@ -126,7 +127,10 @@ export interface CalendarEvent {
   allDay: boolean;
   location?: string;
   notes?: string;
+  description?: string;
   htmlLink?: string;
+  /** iCal UID（与 ICS 镜像对应） */
+  uid?: string;
   /** 所属日历 ID（多日历聚合时区分用） */
   calendarId?: string;
 }
@@ -317,6 +321,7 @@ export class GoogleCalendar {
   constructor(
     private auth: GoogleAuth,
     private cache?: GoogleCache,
+    private ics?: IcsStore,
   ) {}
 
   async listCalendars(): Promise<Array<{ id: string; summary: string }>> {
@@ -347,13 +352,19 @@ export class GoogleCalendar {
   ): Promise<CalendarEvent[]> {
     if (!calendarIds.length) calendarIds = ["primary"];
 
+    // 本地优先：优先读 vault 里的 ICS 镜像，桌面端强制刷新时才访问 Google
+    if (this.ics) {
+      if (!Platform.isDesktopApp) {
+        return this.ics.getRange(start, end);
+      }
+      if (!force) {
+        const local = await this.ics.getRange(start, end);
+        if (local.length) return local;
+      }
+    }
+
     if (this.cache) {
       await this.cache.init();
-      // 移动端只读：使用桌面端同步到 vault 的快照（若刚同步过来则重新加载）
-      if (!Platform.isDesktopApp) {
-        await this.cache.ensureMobileSnapshot();
-        return this.cache.getSnapshotEvents(start, end);
-      }
       const cached = this.cache.getRange(calendarIds, start, end, maxResults);
       if (!force && cached) return cached;
     }
@@ -378,13 +389,19 @@ export class GoogleCalendar {
           end: parseEventTime(ev.end),
           allDay: !ev.start.dateTime,
           location: ev.location,
+          description: ev.description,
           htmlLink: ev.htmlLink,
+          uid: ev.iCalUID,
           calendarId: id,
         });
       }
     }
     const sorted = all.sort((a, b) => a.start.getTime() - b.start.getTime());
     this.cache?.setRange(calendarIds, start, end, maxResults, sorted, sorted.length >= maxResults);
+    // 桌面端拉取后更新 vault 内的 ICS 镜像（保留尚未回写的本地日程）
+    if (Platform.isDesktopApp && this.ics) {
+      await this.ics.mergeRemote(sorted);
+    }
     return sorted;
   }
 
@@ -404,12 +421,14 @@ export class GoogleCalendar {
     allDay?: boolean;
     description?: string;
     location?: string;
+    uid?: string;
   }): Promise<string> {
     const token = await this.auth.getAccessToken();
     const body: any = {
       summary: data.title,
       description: data.description || "",
       location: data.location || "",
+      ...(data.uid ? { iCalUID: data.uid } : {}),
     };
     if (data.allDay) {
       body.start = { date: data.start.slice(0, 10) };

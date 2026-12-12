@@ -1726,10 +1726,7 @@ export class TimelineView extends ItemView {
               quadrant: action.quadrant,
             });
           } else if (action.type === "create_event") {
-            if (!this.plugin.canWriteGoogle()) {
-              throw new Error("创建日程需要桌面端 Google 日历写权限，请在桌面端操作");
-            }
-            await this.plugin.calendar.insertEvent({
+            await this.plugin.createCalendarEvent({
               title: action.title,
               start: action.start,
               end: action.end,
@@ -1737,7 +1734,6 @@ export class TimelineView extends ItemView {
               description: action.description,
               location: action.location,
             });
-            await this.plugin.refreshMobileSnapshot();
           }
           ok++;
         } catch (e: any) {

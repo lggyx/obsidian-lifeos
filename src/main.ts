@@ -10,6 +10,7 @@ import { MergeConflictModal } from "./merge-modal";
 import { generateReport, reportExists, ReportKind } from "./report";
 import { GoogleCache } from "./cache";
 import { AiClient } from "./ai";
+import { IcsStore } from "./ics";
 
 interface LifeOSSettings {
   // Google
@@ -74,6 +75,7 @@ export default class LifeOSPlugin extends Plugin {
   calendar!: GoogleCalendar;
   tasks!: GoogleTasks;
   cache!: GoogleCache;
+  ics!: IcsStore;
   ai!: AiClient;
   gh!: GitHubSync;
   tracker!: ChangeTracker;
@@ -91,6 +93,7 @@ export default class LifeOSPlugin extends Plugin {
 
     this.cache = new GoogleCache(this);
     await this.cache.init();
+    this.ics = new IcsStore(this.app.vault.adapter);
     await this.loadPendingMutations();
 
     // 快照文件被同步写入（创建/修改）时，移动端立即重新加载
@@ -108,7 +111,7 @@ export default class LifeOSPlugin extends Plugin {
       () => this.settings.clientId,
       () => this.settings.clientSecret,
     );
-    this.calendar = new GoogleCalendar(this.auth, this.cache);
+    this.calendar = new GoogleCalendar(this.auth, this.cache, this.ics);
     this.tasks = new GoogleTasks(this.auth, this.cache);
     this.ai = new AiClient(() => ({
       baseUrl: this.settings.aiBaseUrl,
@@ -279,11 +282,12 @@ export default class LifeOSPlugin extends Plugin {
   /** ===== 待办修改队列：本地先改→持久化→桌面回写 Google ===== */
   private pendingMutations: Array<{
     id: string;
-    op: "update" | "complete" | "create";
-    listId: string;
+    op: "update" | "complete" | "create" | "create_event";
+    listId?: string;
     taskId?: string;
     patch?: { title?: string; notes?: string | null; due?: string | null };
     create?: { title: string; notes?: string; due?: string | null; quadrant?: string };
+    event?: { title: string; start: string; end?: string; allDay?: boolean; description?: string; location?: string; uid: string };
     createdAt: string;
   }> = [];
 
@@ -343,6 +347,34 @@ export default class LifeOSPlugin extends Plugin {
     new Notice("改动已记录，桌面端同步后将回写 Google");
   }
 
+  /** 新建日程：先写本地 ICS，桌面直接回写 Google，移动端入队 */
+  async createCalendarEvent(data: {
+    title: string; start: string; end?: string; allDay?: boolean; description?: string; location?: string;
+  }): Promise<string> {
+    const icsEvent = await this.ics.addLocal(data);
+    if (this.canWriteGoogle()) {
+      try {
+        await this.calendar.insertEvent({ ...data, uid: icsEvent.uid });
+        await this.ics.markSynced(icsEvent.uid);
+        new Notice("已创建 Google 日程");
+        try { await this.refreshMobileSnapshot(); } catch { /* 下轮重试 */ }
+        return icsEvent.uid;
+      } catch (e: any) {
+        new Notice(`Google 创建失败，已保留本地日程并排队：${e.message}`);
+      }
+    }
+    this.ics = this.ics;
+    this.pendingMutations.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      op: "create_event",
+      event: { ...data, uid: icsEvent.uid },
+      createdAt: new Date().toISOString(),
+    });
+    await this.savePendingMutations();
+    new Notice("日程已写入本地 ICS，桌面端同步后将回写 Google");
+    return icsEvent.uid;
+  }
+
   /** 新建任务：桌面直写 Google，移动端入队等桌面回写 */
   async queueTaskCreate(
     listId: string,
@@ -380,14 +412,17 @@ export default class LifeOSPlugin extends Plugin {
     let ok = 0;
     for (const item of [...this.pendingMutations]) {
       try {
-        if (item.op === "complete" && item.taskId) await this.tasks.completeTask(item.listId, item.taskId);
-        else if (item.op === "update" && item.taskId && item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
-        else if (item.op === "create" && item.create) {
+        if (item.op === "complete" && item.taskId && item.listId) await this.tasks.completeTask(item.listId, item.taskId);
+        else if (item.op === "update" && item.taskId && item.listId && item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
+        else if (item.op === "create" && item.create && item.listId) {
           const newId = await this.tasks.insertTask(item.listId, item.create);
           if (newId && item.create.quadrant) {
             this.settings.taskQuadrants[newId] = item.create.quadrant;
             await this.saveSettings();
           }
+        } else if (item.op === "create_event" && item.event) {
+          await this.calendar.insertEvent(item.event);
+          await this.ics.markSynced(item.event.uid);
         }
         this.pendingMutations = this.pendingMutations.filter((m) => m.id !== item.id);
         ok++;
@@ -420,6 +455,7 @@ export default class LifeOSPlugin extends Plugin {
         } catch { /* 单个列表失败跳过 */ }
       }
       await this.cache.writeMobileSnapshot(events, taskLists);
+      await this.ics.mergeRemote(events, true);
     } catch (e) {
       console.error("[lifeos] 移动端快照更新失败", e);
     }

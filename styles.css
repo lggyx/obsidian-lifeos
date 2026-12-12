@@ -1705,3 +1705,58 @@
   color: var(--text-error);
 }
 .lifeos-ai-input-quick { min-height: 48px; }
+
+/* ===== 概览月历 ===== */
+.lifeos-card-month { margin-top: 12px; }
+.lifeos-ovmonth-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.lifeos-ovmonth-title { font-weight: 650; font-size: 1em; }
+.lifeos-ovmonth-nav { display: flex; gap: 4px; }
+.lifeos-ovmonth-nav .lifeos-btn { padding: 2px 9px; font-size: 0.78em; }
+.lifeos-ovmonth-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.lifeos-ovmonth-week {
+  text-align: center;
+  font-size: 0.7em;
+  color: var(--text-faint);
+  padding: 2px 0;
+}
+.lifeos-ovmonth-cell {
+  position: relative;
+  min-height: 44px;
+  padding: 3px 5px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  cursor: pointer;
+  font-size: 0.8em;
+  transition: border-color 0.15s, background 0.15s;
+}
+.lifeos-ovmonth-cell:hover { border-color: var(--interactive-accent); background: var(--background-modifier-hover); }
+.lifeos-ovmonth-cell.is-empty { background: transparent; border-color: transparent; cursor: default; }
+.lifeos-ovmonth-cell.is-today { border-color: var(--interactive-accent); box-shadow: inset 0 0 0 1px var(--interactive-accent); }
+.lifeos-ovmonth-day { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.lifeos-ovmonth-dots { display: flex; gap: 2px; margin-top: 4px; }
+.lifeos-ovmonth-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-success, #7fb069); }
+.lifeos-ovmonth-dot.is-meeting { background: #2f7ef0; }
+.lifeos-ovmonth-dot.is-task { background: #e0861a; }
+.lifeos-ovmonth-count {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 0.68em;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .lifeos-ovmonth-cell { min-height: 38px; padding: 2px 3px; font-size: 0.72em; }
+  .lifeos-ovmonth-dot { width: 5px; height: 5px; }
+}

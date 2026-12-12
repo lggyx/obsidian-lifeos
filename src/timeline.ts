@@ -45,6 +45,8 @@ export class TimelineView extends ItemView {
   private lastPointerDown: HTMLElement | null = null;
   /** 待随下一条 AI 消息发送的附件 */
   private aiAttachments: AiAttachment[] = [];
+  /** 概览月历当前月份 */
+  private overviewMonth = new Date();
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -327,6 +329,10 @@ export class TimelineView extends ItemView {
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
 
+    // 本月月历
+    const monthSec = this.ovSection(wrap, "本月", "lifeos-card-month");
+    this.renderOverviewMonth(monthSec);
+
     // 底部：AI 录入
     const bottom = wrap.createDiv({ cls: "lifeos-ov-bottom lifeos-ov-bottom-single" });
     const aiSec = this.ovSection(bottom, "AI 录入", "lifeos-card-ai");
@@ -406,6 +412,85 @@ export class TimelineView extends ItemView {
       this.aiBusy = false;
       void this.render();
     }
+  }
+
+  /** 概览月历：当月每天的事件/待办密度，点击跳到时间页签 */
+  private async renderOverviewMonth(sec: HTMLElement) {
+    const build = async () => {
+      sec.empty();
+      const anchor = this.overviewMonth;
+      const y = anchor.getFullYear();
+      const m = anchor.getMonth();
+      const head = sec.createDiv({ cls: "lifeos-ovmonth-head" });
+      head.createEl("span", { cls: "lifeos-ovmonth-title", text: `${y}年${m + 1}月` });
+      const nav = head.createDiv({ cls: "lifeos-ovmonth-nav" });
+      const prev = nav.createEl("button", { text: "‹", cls: "lifeos-btn" });
+      const todayBtn = nav.createEl("button", { text: "今天", cls: "lifeos-btn" });
+      const next = nav.createEl("button", { text: "›", cls: "lifeos-btn" });
+      prev.addEventListener("click", () => { this.overviewMonth = new Date(y, m - 1, 1); void build(); });
+      next.addEventListener("click", () => { this.overviewMonth = new Date(y, m + 1, 1); void build(); });
+      todayBtn.addEventListener("click", () => { this.overviewMonth = new Date(); void build(); });
+
+      const grid = sec.createDiv({ cls: "lifeos-ovmonth-grid" });
+      for (const w of ["一", "二", "三", "四", "五", "六", "日"]) {
+        grid.createDiv({ cls: "lifeos-ovmonth-week", text: w });
+      }
+      const start = new Date(y, m, 1);
+      const end = new Date(y, m + 1, 1);
+      const offset = (start.getDay() + 6) % 7;
+      for (let i = 0; i < offset; i++) grid.createDiv({ cls: "lifeos-ovmonth-cell is-empty" });
+
+      // 拉取当月事件 + 带 due 的待办（向前多取 31 天兜住跨月事件）
+      const counts = new Map<string, { total: number; meeting: number; task: number }>();
+      try {
+        const fetchStart = new Date(start); fetchStart.setDate(fetchStart.getDate() - 31);
+        const [events, dues] = await Promise.all([
+          this.plugin.hasGoogleData() ? this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, fetchStart, end, 500, this.forceNext) : Promise.resolve([]),
+          this.plugin.hasGoogleData() ? this.plugin.tasks.dueEvents(start, end, this.forceNext).catch(() => []) : Promise.resolve([]),
+        ]);
+        const all = [...events, ...dues];
+        for (const ev of all) {
+          const cursor = new Date(Math.max(ev.start.getTime(), start.getTime()));
+          cursor.setHours(0, 0, 0, 0);
+          const stop = new Date(Math.min(ev.end.getTime(), end.getTime()));
+          while (cursor.getTime() < stop.getTime()) {
+            if (cursor.getTime() >= start.getTime() && cursor.getTime() < end.getTime()) {
+              const key = `${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`;
+              const rec = counts.get(key) ?? { total: 0, meeting: 0, task: 0 };
+              rec.total++;
+              if (ev.title.startsWith("☑")) rec.task++;
+              else if (/会|meeting|会议/i.test(ev.title)) rec.meeting++;
+              counts.set(key, rec);
+            }
+            cursor.setDate(cursor.getDate() + 1);
+          }
+        }
+      } catch { /* 数据不可用时仍显示日历骨架 */ }
+
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const today = new Date();
+      for (let d = 1; d <= daysInMonth; d++) {
+        const date = new Date(y, m, d);
+        const key = `${y}-${m}-${d}`;
+        const cell = grid.createDiv({ cls: "lifeos-ovmonth-cell" });
+        if (date.toDateString() === today.toDateString()) cell.addClass("is-today");
+        cell.createSpan({ cls: "lifeos-ovmonth-day", text: String(d) });
+        const rec = counts.get(key);
+        if (rec) {
+          const dots = cell.createDiv({ cls: "lifeos-ovmonth-dots" });
+          if (rec.meeting) dots.createSpan({ cls: "lifeos-ovmonth-dot is-meeting" });
+          if (rec.task) dots.createSpan({ cls: "lifeos-ovmonth-dot is-task" });
+          if (rec.total) cell.createSpan({ cls: "lifeos-ovmonth-count", text: String(rec.total) });
+        }
+        cell.addEventListener("click", () => {
+          this.anchor = date;
+          this.scale = "month";
+          this.tab = "time";
+          void this.render();
+        });
+      }
+    };
+    await build();
   }
 
   /** 概览时间轴：按时段排布今日日程 */

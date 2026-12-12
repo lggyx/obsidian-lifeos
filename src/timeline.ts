@@ -10,6 +10,7 @@ import {
   ProjectInfo, CanvasPreview, parseLooseDate,
 } from "./vault-data";
 import { computeFileChanges, ChangesModal } from "./changes";
+import type { AiAttachment } from "./ai";
 
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
@@ -42,6 +43,8 @@ export class TimelineView extends ItemView {
   private aiPending: import("./ai").AiAction[] = [];
   private aiBusy = false;
   private lastPointerDown: HTMLElement | null = null;
+  /** 待随下一条 AI 消息发送的附件 */
+  private aiAttachments: AiAttachment[] = [];
 
   constructor(leaf: WorkspaceLeaf, private plugin: LifeOSPlugin) {
     super(leaf);
@@ -356,6 +359,7 @@ export class TimelineView extends ItemView {
         void this.render();
       });
     }
+    this.renderAiAttachmentRow(sec);
     const row = sec.createDiv({ cls: "lifeos-ai-input-row" });
     const input = row.createEl("textarea", {
       cls: "lifeos-ai-input lifeos-ai-input-quick",
@@ -385,10 +389,14 @@ export class TimelineView extends ItemView {
     this.aiBusy = true;
     this.aiPending = [];
     const history = this.aiMessages.slice();
-    this.aiMessages.push({ role: "user", content: text });
+    const attachments = this.aiAttachments.slice();
+    this.aiAttachments = [];
+    const displayText = text + (attachments.length ? `
+📎 ${attachments.map((a) => a.filename).join("、")}` : "");
+    this.aiMessages.push({ role: "user", content: displayText });
     void this.render();
     try {
-      const result = await this.plugin.ai.interpret(text, history);
+      const result = await this.plugin.ai.interpretWithAttachments(text, history, attachments);
       this.aiMessages.push({ role: "assistant", content: result.reply });
       this.aiPending = result.actions;
     } catch (e: any) {
@@ -1540,11 +1548,13 @@ export class TimelineView extends ItemView {
       attr: { placeholder: "说点什么，比如：记一下今天的会议结论……", rows: "2" },
     });
     input.dataset.lifeosFocus = "ai-input";
+    this.renderAiAttachmentRow(wrap);
     const send = async () => {
       const text = input.value.trim();
-      if (!text || this.aiBusy) return;
+      if ((!text && !this.aiAttachments.length) || this.aiBusy) return;
+      const atts = this.aiAttachments.length;
       input.value = "";
-      await this.sendAiText(text);
+      await this.sendAiText(text || `请分析这 ${atts} 个附件`);
     };
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
@@ -1558,6 +1568,50 @@ export class TimelineView extends ItemView {
     });
     sendBtn.disabled = this.aiBusy;
     sendBtn.addEventListener("click", () => void send());
+  }
+
+  /** AI 附件选择行：图片/视频/PDF/文本，读取为 base64 发送 */
+  private renderAiAttachmentRow(parent: HTMLElement) {
+    const row = parent.createDiv({ cls: "lifeos-ai-attachments" });
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.accept = "image/*,video/*,application/pdf,text/*,.md,.txt,.json,.csv";
+    input.style.display = "none";
+    input.addEventListener("change", async () => {
+      const files = Array.from(input.files ?? []);
+      input.value = "";
+      for (const file of files) {
+        try {
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+          const b64 = btoa(binary);
+          const isImg = file.type.startsWith("image/");
+          this.aiAttachments.push({
+            filename: file.name,
+            mime: file.type || "application/octet-stream",
+            dataUrl: isImg ? `data:${file.type};base64,${b64}` : undefined,
+            base64: isImg ? undefined : b64,
+          });
+        } catch (e: any) {
+          new Notice(`读取附件失败 ${file.name}: ${e.message}`);
+        }
+      }
+      if (files.length) void this.render();
+    });
+    parent.appendChild(input);
+
+    for (const att of this.aiAttachments) {
+      const chip = row.createSpan({ cls: "lifeos-ai-attach-chip", text: `📎 ${att.filename}` });
+      chip.addEventListener("click", async () => {
+        this.aiAttachments = this.aiAttachments.filter((a) => a !== att);
+        void this.render();
+      });
+    }
+    const add = row.createEl("button", { text: "＋ 附件", cls: "lifeos-btn" });
+    add.addEventListener("click", () => input.click());
   }
 
   private describeAiAction(action: import("./ai").AiAction): string {

@@ -1679,3 +1679,29 @@
 .lifeos-settings select.is-measuring {
   min-width: 0;
 }
+
+/* AI 附件 */
+.lifeos-ai-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.lifeos-ai-attach-chip {
+  font-size: 0.75em;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  cursor: pointer;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lifeos-ai-attach-chip:hover {
+  background: color-mix(in srgb, var(--text-error) 14%, var(--background-modifier-hover));
+  color: var(--text-error);
+}
+.lifeos-ai-input-quick { min-height: 48px; }

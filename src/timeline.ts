@@ -472,7 +472,11 @@ export class TimelineView extends ItemView {
           const dots = cell.createDiv({ cls: "lifeos-ovmonth-dots" });
           if (rec.meeting) dots.createSpan({ cls: "lifeos-ovmonth-dot is-meeting" });
           if (rec.task) dots.createSpan({ cls: "lifeos-ovmonth-dot is-task" });
-          if (rec.total) cell.createSpan({ cls: "lifeos-ovmonth-count", text: String(rec.total) });
+          if (rec.total > rec.meeting + rec.task) dots.createSpan({ cls: "lifeos-ovmonth-dot is-event" });
+          if (rec.total) {
+            cell.createSpan({ cls: "lifeos-ovmonth-count", text: String(rec.total) });
+            cell.setAttribute("aria-label", `${date.getMonth() + 1}月${d}日，${rec.total}项日程或待办`);
+          }
         }
         cell.addEventListener("click", () => {
           this.anchor = date;

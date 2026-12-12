@@ -1748,6 +1748,7 @@
 .lifeos-ovmonth-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-success, #7fb069); }
 .lifeos-ovmonth-dot.is-meeting { background: #2f7ef0; }
 .lifeos-ovmonth-dot.is-task { background: #e0861a; }
+.lifeos-ovmonth-dot.is-event { background: var(--text-success, #7fb069); }
 .lifeos-ovmonth-count {
   position: absolute;
   right: 4px;

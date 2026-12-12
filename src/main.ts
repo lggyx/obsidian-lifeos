@@ -452,10 +452,13 @@ export default class LifeOSPlugin extends Plugin {
   async refreshMobileSnapshot(): Promise<void> {
     if (!Platform.isDesktopApp || !this.auth.isAuthorized()) return;
 
+    // 只同步设置里指定的日历，不再把自动订阅的节假日等日历混入镜像
+    const calendarIds = this.settings.calendarIds.length ? this.settings.calendarIds : ["primary"];
+
     let events: CalendarEvent[] | null = null;
     let eventsComplete = false;
     try {
-      const all = await this.calendar.fetchAllEvents();
+      const all = await this.calendar.fetchAllEvents(calendarIds);
       events = all.events;
       eventsComplete = all.complete;
     } catch (e) {

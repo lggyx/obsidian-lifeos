@@ -6,7 +6,7 @@ import type LifeOSPlugin from "./main";
 import type { CalendarEvent, TaskItem } from "./google";
 import { eventOverlapsDay, eventOverlapsRange } from "./google";
 import {
-  loadProjects, loadOrgs, loadMeetingNotes, loadCanvases,
+  loadProjects, loadOrgs, loadCanvases,
   ProjectInfo, CanvasPreview, parseLooseDate,
 } from "./vault-data";
 import { computeFileChanges, ChangesModal } from "./changes";
@@ -15,7 +15,7 @@ import type { AiAttachment } from "./ai";
 export const VIEW_TYPE_TIMELINE = "lifeos-timeline";
 
 type TimeScale = "day" | "week" | "month" | "year";
-type Tab = "overview" | "todos" | "time" | "projects" | "canvas" | "meetings";
+type Tab = "overview" | "todos" | "time" | "projects" | "canvas";
 
 const SCALE_LABEL: Record<TimeScale, string> = {
   day: "日", week: "周", month: "月", year: "年",
@@ -172,7 +172,6 @@ export class TimelineView extends ItemView {
       case "time": await this.renderTimeTab(root); break;
       case "projects": await this.renderProjectsTab(root); break;
       case "canvas": await this.renderCanvasTab(root); break;
-      case "meetings": await this.renderMeetingsTab(root); break;
     }
     this.forceNext = false;
 
@@ -212,7 +211,7 @@ export class TimelineView extends ItemView {
     // 左侧标签
     const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
     const tabDefs: Array<[Tab, string]> = [
-      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"], ["meetings", "会议"],
+      ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"],
     ];
     for (const [id, label] of tabDefs) {
       const btn = tabs.createEl("button", {
@@ -312,7 +311,7 @@ export class TimelineView extends ItemView {
     const right = main.createDiv({ cls: "lifeos-ov-right" });
 
     // 左栏：今日时间轴 + 本月月历
-    const timeline = this.ovSection(left, "今日时间轴", "lifeos-card-timeline");
+    const timeline = this.ovSection(left, "近期时间轴", "lifeos-card-timeline");
     const timelineBody = timeline.createDiv({ cls: "lifeos-timeline-list" });
     void this.renderOverviewTimeline(timelineBody, statEls["lifeos-stat-cal"]);
     const monthSec = this.ovSection(left, "本月", "lifeos-card-month");
@@ -486,7 +485,7 @@ export class TimelineView extends ItemView {
     await build();
   }
 
-  /** 概览时间轴：按时段排布今日日程 */
+  /** 概览时间轴：近 7 天活动，按天分组，会议/待办/其他用颜色区分 */
   private async renderOverviewTimeline(container: HTMLElement, statEl: HTMLElement) {
     if (!this.plugin.hasGoogleData()) {
       container.createEl("div", { cls: "lifeos-placeholder", text: "未连接 Google 数据" });
@@ -495,41 +494,62 @@ export class TimelineView extends ItemView {
     }
     container.createEl("div", { cls: "lifeos-placeholder", text: "加载中…" });
     try {
-      const events = await this.plugin.calendar.todayEvents(this.plugin.settings.calendarIds, this.forceNext);
       const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
       const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1);
-      try {
-        const dues = await this.plugin.tasks.dueEvents(dayStart, dayEnd, this.forceNext);
-        events.push(...dues);
-        events.sort((a, b) => a.start.getTime() - b.start.getTime());
-      } catch { /* 待办不可用时不影响日程 */ }
-      container.empty();
-      const totalMin = events.reduce((s, e) => s + Math.max(0, (e.end.getTime() - e.start.getTime()) / 60000), 0);
-      statEl.setText(String(events.length));
+      const rangeEnd = new Date(dayStart); rangeEnd.setDate(rangeEnd.getDate() + 7);
+      const [events, dues] = await Promise.all([
+        this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, dayStart, rangeEnd, 500, this.forceNext),
+        this.plugin.tasks.dueEvents(dayStart, rangeEnd, this.forceNext).catch(() => []),
+      ]);
+      const all = [...events, ...dues].sort((a, b) => a.start.getTime() - b.start.getTime());
+      const todayEvents = all.filter((e) => eventOverlapsRange(e, dayStart, dayEnd));
+      statEl.setText(String(todayEvents.length));
       const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
-      if (foot) foot.setText(`${(totalMin / 60).toFixed(1)} 小时`);
-      if (!events.length) {
-        container.createEl("div", { cls: "lifeos-placeholder", text: "今天没有日程，保持专注 ✨" });
+      if (foot) foot.setText(`今日 ${todayEvents.length} 项 · 近 7 天 ${all.length} 项`);
+
+      container.empty();
+      const legend = container.createDiv({ cls: "lifeos-activity-legend" });
+      for (const [cls, label] of [["lifeos-ev-meeting", "会议"], ["lifeos-ev-task", "待办"], ["lifeos-ev-normal", "活动"]] as const) {
+        const item = legend.createSpan({ cls: "lifeos-activity-legend-item" });
+        item.createSpan({ cls: `lifeos-activity-dot ${cls}` });
+        item.createSpan({ text: label });
+      }
+      if (!all.length) {
+        container.createEl("div", { cls: "lifeos-placeholder", text: "近 7 天没有安排 ✨" });
         return;
       }
-      for (const ev of events) {
-        const row = container.createDiv({ cls: `lifeos-ov-event ${this.eventColor(ev)}` });
-        const time = ev.allDay
-          ? "全天"
-          : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}`;
-        row.createEl("span", { cls: "lifeos-ov-event-time", text: time });
-        const dot = row.createEl("span", { cls: "lifeos-ov-event-dot" });
-        void dot;
-        const title = row.createEl("span", { cls: "lifeos-ov-event-title", text: ev.title });
-        if (ev.htmlLink) {
-          title.addClass("is-clickable");
-          title.addEventListener("click", () => this.openExternal(ev.htmlLink!));
-        }
-        if (!ev.allDay) {
-          row.createEl("span", {
-            cls: "lifeos-ov-event-dur",
-            text: `${Math.max(1, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000))}min`,
-          });
+
+      const dayNames = ["日", "一", "二", "三", "四", "五", "六"];
+      for (let offset = 0; offset < 7; offset++) {
+        const day = new Date(dayStart); day.setDate(day.getDate() + offset);
+        const next = new Date(day); next.setDate(next.getDate() + 1);
+        const dayEvents = all.filter((e) => eventOverlapsRange(e, day, next));
+        if (!dayEvents.length) continue;
+        const dayHead = container.createDiv({ cls: "lifeos-timeline-day" });
+        const label = offset === 0
+          ? "今天"
+          : offset === 1
+            ? "明天"
+            : `${day.getMonth() + 1}/${day.getDate()} 周${dayNames[day.getDay()]}`;
+        dayHead.createSpan({ cls: "lifeos-timeline-day-label", text: label });
+        for (const ev of dayEvents) {
+          const row = container.createDiv({ cls: `lifeos-ov-event ${this.eventColor(ev)}` });
+          const time = ev.allDay
+            ? "全天"
+            : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}`;
+          row.createEl("span", { cls: "lifeos-ov-event-time", text: time });
+          row.createEl("span", { cls: "lifeos-ov-event-dot" });
+          const title = row.createEl("span", { cls: "lifeos-ov-event-title", text: ev.title });
+          if (ev.htmlLink) {
+            title.addClass("is-clickable");
+            title.addEventListener("click", () => this.openExternal(ev.htmlLink!));
+          }
+          if (!ev.allDay) {
+            row.createEl("span", {
+              cls: "lifeos-ov-event-dur",
+              text: `${Math.max(1, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000))}min`,
+            });
+          }
         }
       }
     } catch (e: any) {
@@ -1192,7 +1212,8 @@ export class TimelineView extends ItemView {
   }
 
   private eventColor(ev: CalendarEvent): string {
-    if (/会|meeting|会议/i.test(ev.title)) return "lifeos-ev-meeting";
+    if (ev.title.startsWith("☑") || (ev.calendarId ?? "").startsWith("task:")) return "lifeos-ev-task";
+    if (/会|meeting|会议|路演|论坛|沙龙|workshop/i.test(ev.title)) return "lifeos-ev-meeting";
     return "lifeos-ev-normal";
   }
 
@@ -1360,9 +1381,11 @@ export class TimelineView extends ItemView {
     wrap.createEl("h3", { text: "项目与组织", cls: "lifeos-tl-heading" });
 
     const visible = projects.filter((p) => p.status !== "archived");
+    const scheduled = visible.filter((p) => p.timing === "scheduled" && (parseLooseDate(p.due) || parseLooseDate(p.created) || p.ganttTasks.length));
+    const unscheduled = visible.filter((p) => !scheduled.includes(p));
     const today = Date.now();
     const dates: number[] = [today];
-    for (const p of visible) {
+    for (const p of scheduled) {
       const c = parseLooseDate(p.created);
       const d = parseLooseDate(p.due);
       if (c) dates.push(c);
@@ -1372,7 +1395,7 @@ export class TimelineView extends ItemView {
 
     if (!visible.length) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "01-项目 中还没有带 frontmatter 的项目笔记" });
-    } else {
+    } else if (scheduled.length) {
       let dStart = Math.min(...dates);
       let dEnd = Math.max(...dates);
       if (dEnd - dStart < 14 * 86400000) dEnd = dStart + 14 * 86400000;
@@ -1407,7 +1430,7 @@ export class TimelineView extends ItemView {
         cursor.setMonth(cursor.getMonth() + 1);
       }
 
-      for (const p of visible) {
+      for (const p of scheduled) {
         const block = gantt.createDiv({ cls: "lifeos-gantt-block" });
         const row = block.createDiv({ cls: "lifeos-gantt-row" });
 
@@ -1430,9 +1453,9 @@ export class TimelineView extends ItemView {
 
         const track = row.createDiv({ cls: "lifeos-gantt-track" });
 
-        // 项目条：created → due（无 due 用今天，无 created 用 mtime）
-        const startMs = parseLooseDate(p.created) ?? p.mtime;
+        // 项目条：created → due；只有截止日期时画一天的里程碑
         const dueMs = parseLooseDate(p.due);
+        const startMs = parseLooseDate(p.created) ?? (dueMs ? dueMs - 86400000 : p.mtime);
         let endMs = dueMs ?? Math.max(startMs, today);
         if (endMs < startMs) endMs = startMs + 86400000;
         const left = pct(Math.max(startMs, dStart));
@@ -1474,17 +1497,58 @@ export class TimelineView extends ItemView {
       }
     }
 
-    // 组织
-    wrap.createEl("h4", { text: `组织（${orgs.length}）`, cls: "lifeos-tl-grouphead" });
-    const ogrid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
+    // 时间待定 / 未设截止的项目
+    if (unscheduled.length) {
+      wrap.createEl("h4", { text: `时间待定 / 进行中（${unscheduled.length}）`, cls: "lifeos-tl-grouphead" });
+      const ugrid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
+      for (const p of unscheduled) {
+        const card = ugrid.createDiv({ cls: `lifeos-tl-projcard ${STATUS_CLS[p.status] ?? ""}` });
+        card.createDiv({ cls: "lifeos-tl-projname", text: p.name });
+        const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
+        meta.createSpan({ cls: "lifeos-timing-badge", text: p.timing === "estimated" ? "预估中" : "时间待定" });
+        if (p.priority != null) meta.createSpan({ text: `P${p.priority}` });
+        if (p.role) meta.createSpan({ text: p.role });
+        const when = p.due
+          ? `截止 ${p.due}`
+          : p.created
+            ? `自 ${p.created} 起 · 未设截止`
+            : p.timingNote ?? "尚无时间信息";
+        meta.createSpan({ cls: "lifeos-timing-note", text: when });
+        if (p.taskTotal) {
+          const pct = Math.round((p.taskDone / p.taskTotal) * 100);
+          const barWrap = card.createDiv({ cls: "lifeos-tl-progress" });
+          barWrap.createDiv({ cls: "lifeos-tl-progress-fill", attr: { style: `width:${pct}%` } });
+          card.createSpan({ cls: "lifeos-tl-projtasks", text: `${p.taskDone}/${p.taskTotal} 任务` });
+        }
+        card.addEventListener("click", () => this.app.workspace.openLinkText(p.path, "", false));
+      }
+    }
+
+    // 组织（按类型分组）
+    const byType = new Map<string, typeof orgs>();
     for (const o of orgs) {
-      const card = ogrid.createDiv({ cls: "lifeos-tl-projcard" });
-      card.createDiv({ cls: "lifeos-tl-projname", text: o.name });
-      const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
-      if (o.type) meta.createSpan({ text: o.type });
-      if (o.role) meta.createSpan({ text: o.role });
-      if (o.relatedProjects) meta.createSpan({ text: `关联 ${o.relatedProjects} 项目` });
-      card.addEventListener("click", () => this.app.workspace.openLinkText(o.path, "", false));
+      const type = o.type || "未分类";
+      if (!byType.has(type)) byType.set(type, []);
+      byType.get(type)!.push(o);
+    }
+    for (const [type, list] of byType) {
+      wrap.createEl("h4", { text: `${type}（${list.length}）`, cls: "lifeos-tl-grouphead" });
+      const ogrid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
+      for (const o of list) {
+        const card = ogrid.createDiv({ cls: "lifeos-tl-projcard" });
+        card.createDiv({ cls: "lifeos-tl-projname", text: o.name });
+        const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
+        if (o.role) meta.createSpan({ text: o.role });
+        meta.createSpan({ text: `进行中 ${o.activeProjects}/${o.relatedProjects} 项目` });
+        card.addEventListener("click", () => this.app.workspace.openLinkText(o.path, "", false));
+        if (o.projects.length) {
+          const names = card.createDiv({ cls: "lifeos-org-projects" });
+          for (const pr of o.projects.slice(0, 3)) {
+            names.createSpan({ cls: `lifeos-org-project ${STATUS_CLS[pr.status] ?? ""}`, text: pr.name });
+          }
+          if (o.projects.length > 3) names.createSpan({ cls: "lifeos-org-more", text: `+${o.projects.length - 3}` });
+        }
+      }
     }
     if (!projects.length && !orgs.length) {
       wrap.createEl("div", { cls: "lifeos-placeholder", text: "01-项目 与 02-组织 中还没有带 frontmatter 的笔记" });
@@ -1569,57 +1633,6 @@ export class TimelineView extends ItemView {
     }
   }
 
-  // ============ 会议标签 ============
-  private async renderMeetingsTab(root: HTMLElement) {
-    const wrap = root.createDiv({ cls: "lifeos-tl-body" });
-    wrap.createEl("h3", { text: "会议安排", cls: "lifeos-tl-heading" });
-    wrap.createEl("div", { text: "加载会议数据…", cls: "lifeos-placeholder" });
-
-    // 未来 7 天 Google 会议事件 + 会议笔记
-    const now2 = new Date();
-    const start = new Date(now2); start.setHours(0, 0, 0, 0);
-    const end = new Date(start); end.setDate(end.getDate() + 7);
-    let upcoming: CalendarEvent[] = [];
-    if (this.plugin.hasGoogleData()) {
-      try {
-        const events = await this.plugin.calendar.rangeEvents(this.plugin.settings.calendarIds, start, end, 250, this.forceNext);
-        upcoming = events.filter((e) => /会|meeting|会议/i.test(e.title));
-      } catch { /* 授权问题只显示笔记部分 */ }
-    }
-    const notes = await loadMeetingNotes(this.app);
-    wrap.empty();
-    wrap.createEl("h3", { text: "会议安排", cls: "lifeos-tl-heading" });
-
-    wrap.createEl("h4", { text: "未来 7 天日历会议", cls: "lifeos-tl-grouphead" });
-    if (upcoming.length) {
-      const list = wrap.createDiv({ cls: "lifeos-tl-daylist" });
-      for (const ev of upcoming) {
-        const row = list.createDiv({ cls: "lifeos-tl-event lifeos-ev-meeting" });
-        row.createSpan({ cls: "lifeos-tl-evtime", text: `${ev.start.getMonth() + 1}/${ev.start.getDate()} ${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}` });
-        row.createSpan({ cls: "lifeos-tl-evtitle", text: ev.title });
-        row.addEventListener("click", () => this.openEvent(ev));
-      }
-    } else {
-      wrap.createEl("div", { cls: "lifeos-placeholder", text: "未来 7 天没有会议类日程" });
-    }
-
-    wrap.createEl("h4", { text: "会议记录", cls: "lifeos-tl-grouphead" });
-    if (notes.length) {
-      const grid = wrap.createDiv({ cls: "lifeos-tl-projgrid" });
-      for (const n of notes.slice(0, 9)) {
-        const card = grid.createDiv({ cls: "lifeos-tl-projcard" });
-        card.createDiv({ cls: "lifeos-tl-projname", text: n.name });
-        const meta = card.createDiv({ cls: "lifeos-tl-projmeta" });
-        if (n.date) meta.createSpan({ text: n.date });
-        if (n.project) meta.createSpan({ text: `项目:${n.project}` });
-        const open = n.actionItems.filter((a) => !a.done).length;
-        if (n.actionItems.length) meta.createSpan({ cls: open ? "lifeos-tl-due-soon" : "", text: `行动项 ${open}/${n.actionItems.length}` });
-        card.addEventListener("click", () => this.app.workspace.openLinkText(n.path, "", false));
-      }
-    } else {
-      wrap.createEl("div", { cls: "lifeos-placeholder", text: "还没有 type: 会议 的会议笔记（用 05-模板/会议模板.md 创建）" });
-    }
-  }
 
 
   // ============ AI 页签 ============

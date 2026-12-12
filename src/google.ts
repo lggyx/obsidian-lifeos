@@ -370,31 +370,40 @@ export class GoogleCalendar {
     }
 
     const all: CalendarEvent[] = [];
-    for (const id of calendarIds) {
-      const params = new URLSearchParams({
-        timeMin: start.toISOString(),
-        timeMax: end.toISOString(),
-        singleEvents: "true",
-        orderBy: "startTime",
-        maxResults: String(maxResults),
-      });
-      const data = await this.api(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${params}`,
-      );
-      for (const ev of data.items ?? []) {
-        all.push({
-          id: ev.id,
-          title: ev.summary ?? "(无标题)",
-          start: parseEventTime(ev.start),
-          end: parseEventTime(ev.end),
-          allDay: !ev.start.dateTime,
-          location: ev.location,
-          description: ev.description,
-          htmlLink: ev.htmlLink,
-          uid: ev.iCalUID,
-          calendarId: id,
+    try {
+      for (const id of calendarIds) {
+        const params = new URLSearchParams({
+          timeMin: start.toISOString(),
+          timeMax: end.toISOString(),
+          singleEvents: "true",
+          orderBy: "startTime",
+          maxResults: String(maxResults),
         });
+        const data = await this.api(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${params}`,
+        );
+        for (const ev of data.items ?? []) {
+          all.push({
+            id: ev.id,
+            title: ev.summary ?? "(无标题)",
+            start: parseEventTime(ev.start),
+            end: parseEventTime(ev.end),
+            allDay: !ev.start.dateTime,
+            location: ev.location,
+            description: ev.description,
+            htmlLink: ev.htmlLink,
+            uid: ev.iCalUID,
+            calendarId: id,
+          });
+        }
       }
+    } catch (e: any) {
+      // 代理断开/离线时回退到本地 ICS 镜像，保证界面可用
+      if (this.ics) {
+        const local = await this.ics.getRange(start, end);
+        if (local.length || await this.ics.hasData()) return local;
+      }
+      throw e;
     }
     const sorted = all.sort((a, b) => a.start.getTime() - b.start.getTime());
     this.cache?.setRange(calendarIds, start, end, maxResults, sorted, sorted.length >= maxResults);

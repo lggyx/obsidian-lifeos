@@ -25,6 +25,9 @@ export interface ProjectInfo {
   taskDone: number;
   /** 从项目笔记内嵌 Mermaid gantt 解析出的任务时间轴 */
   ganttTasks: GanttTask[];
+  /** 时间确定性：有明确排期 / 有起点无截止 / 时间待定 */
+  timing: "scheduled" | "estimated" | "undated";
+  timingNote?: string;
   mtime: number;
 }
 
@@ -35,6 +38,9 @@ export interface OrgInfo {
   type: string;
   /** 关联项目数（项目 frontmatter 引用了该组织名的） */
   relatedProjects: number;
+  /** 关联项目详情（名称与状态） */
+  projects: Array<{ name: string; status: string }>;
+  activeProjects: number;
   mtime: number;
 }
 
@@ -181,6 +187,16 @@ function listMarkdownFiles(app: App, folder: string): TFile[] {
   return files;
 }
 
+/** 判断项目时间确定性：有明确截止/Gantt 任务 = 已排期；只有起点 = 预估；什么都没有 = 待定 */
+function detectProjectTiming(fm: Record<string, string>, gantt: GanttTask[]): "scheduled" | "estimated" | "undated" {
+  const raw = (fm.timing || fm.schedule || fm.certainty || fm.timeStatus || "").toLowerCase();
+  if (["undated", "tbd", "unknown", "flexible", "未定", "待定", "不确定"].some((k) => raw.includes(k))) return "undated";
+  if (["estimated", "tentative", "rough", "预估", "粗略"].some((k) => raw.includes(k))) return "estimated";
+  if (gantt.length || fm.due) return "scheduled";
+  if (fm.created) return "estimated";
+  return "undated";
+}
+
 /** 读全部项目（01-项目 下带 frontmatter 的笔记） */
 export async function loadProjects(app: App): Promise<ProjectInfo[]> {
   const files = listMarkdownFiles(app, "01-项目");
@@ -190,6 +206,7 @@ export async function loadProjects(app: App): Promise<ProjectInfo[]> {
     const fm = parseFrontmatter(content);
     if (!("status" in fm) && !("priority" in fm) && !("role" in fm)) continue; // 不是项目笔记
     const tasks = parseTasks(content);
+    const gantt = parseGanttTasks(content);
     out.push({
       path: file.path,
       name: file.basename,
@@ -200,7 +217,9 @@ export async function loadProjects(app: App): Promise<ProjectInfo[]> {
       created: fm.created || "",
       taskTotal: tasks.total,
       taskDone: tasks.done,
-      ganttTasks: parseGanttTasks(content),
+      ganttTasks: gantt,
+      timing: detectProjectTiming(fm, gantt),
+      timingNote: fm.timingNote || fm.scheduleNote || undefined,
       mtime: file.stat.mtime,
     });
   }
@@ -214,15 +233,17 @@ export async function loadOrgs(app: App, projects: ProjectInfo[]): Promise<OrgIn
   for (const file of files) {
     const content = await app.vault.read(file);
     const fm = parseFrontmatter(content);
-    const related = projects.filter(
-      (p) => p.role && fm.name && p.path !== file.path && content.includes(`[[${p.name}]]`),
-    ).length;
+    const related = projects
+      .filter((p) => p.path !== file.path && content.includes(`[[${p.name}]]`))
+      .map((p) => ({ name: p.name, status: p.status }));
     out.push({
       path: file.path,
       name: file.basename,
       role: fm.role || "",
       type: fm.type || "",
-      relatedProjects: related,
+      relatedProjects: related.length,
+      projects: related,
+      activeProjects: related.filter((p) => p.status === "active").length,
       mtime: file.stat.mtime,
     });
   }

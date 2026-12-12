@@ -1910,3 +1910,51 @@
   color: var(--text-faint);
 }
 .lifeos-mini-quad-foot .lifeos-btn { padding: 2px 8px; font-size: 0.9em; }
+
+/* 概览近期时间轴：日期分组与活动颜色 */
+.lifeos-card-timeline .lifeos-timeline-list { max-height: 360px; overflow-y: auto; }
+.lifeos-activity-legend {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 0.7em;
+  color: var(--text-faint);
+}
+.lifeos-activity-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.lifeos-activity-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-success, #7fb069); }
+.lifeos-activity-dot.lifeos-ev-meeting { background: #2f7ef0; }
+.lifeos-activity-dot.lifeos-ev-task { background: #e0861a; }
+.lifeos-activity-dot.lifeos-ev-normal { background: var(--text-success, #7fb069); }
+.lifeos-timeline-day { margin-top: 6px; }
+.lifeos-timeline-day:first-of-type { margin-top: 0; }
+.lifeos-timeline-day-label {
+  font-size: 0.7em;
+  color: var(--text-faint);
+  display: block;
+  margin: 2px 0 3px;
+}
+.lifeos-ov-event.lifeos-ev-task .lifeos-ov-event-dot { background: #e0861a; }
+.lifeos-tl-event.lifeos-ev-task { border-left-color: #e0861a; }
+.lifeos-tl-weekblock.lifeos-ev-task { background: color-mix(in srgb, #e0861a 14%, transparent); }
+.lifeos-tl-monthevent.lifeos-ev-task { background: color-mix(in srgb, #e0861a 16%, transparent); }
+
+/* 项目时间待定与组织细分 */
+.lifeos-timing-badge {
+  color: var(--text-warning, #e0a458);
+  background: color-mix(in srgb, var(--text-warning, #e0a458) 14%, transparent);
+  border-radius: 99px;
+  padding: 1px 7px;
+}
+.lifeos-timing-note { color: var(--text-faint); }
+.lifeos-org-projects { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.lifeos-org-project {
+  font-size: 0.68em;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  border-radius: 99px;
+  padding: 1px 7px;
+}
+.lifeos-org-project.is-active { color: var(--text-success, #7fb069); }
+.lifeos-org-project.is-paused { color: var(--text-warning, #e0a458); }
+.lifeos-org-project.is-completed { color: var(--text-accent); }
+.lifeos-org-more { font-size: 0.68em; color: var(--text-faint); }

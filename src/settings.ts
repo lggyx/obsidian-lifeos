@@ -5,8 +5,9 @@ const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
 const REPO_URL = "https://github.com/lggyx/obsidian-lifeos";
 
 export class LifeOSSettingTab extends PluginSettingTab {
-  /** 移动端首次打开设置时尝试加载一次快照，避免显示过期的“未同步”状态 */
-  private mobileCacheChecked = false;
+  /** 缓存加载后局部更新的节点引用 */
+  private cacheStatusEl: HTMLElement | null = null;
+  private statusBadgeEl: HTMLElement | null = null;
 
   constructor(app: App, private plugin: LifeOSPlugin) {
     super(app, plugin);
@@ -16,18 +17,56 @@ export class LifeOSSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("lifeos-settings");
+    this.cacheStatusEl = null;
+    this.statusBadgeEl = null;
 
-    if (Platform.isMobileApp && !this.mobileCacheChecked) {
-      this.mobileCacheChecked = true;
-      void this.plugin.cache.ensureMobileSnapshot().then(() => this.display());
-    }
-
+    // 先渲染结构（显示上次已知状态），再异步重载快照并局部刷新
     this.renderHeader(containerEl);
     this.renderGoogle(containerEl);
     this.renderGithub(containerEl);
     this.renderAi(containerEl);
     this.renderDanger(containerEl);
     this.renderFooter(containerEl);
+
+    void this.plugin.cache.ensureMobileSnapshot().then(() => this.refreshStatusOnly());
+  }
+
+  /** 快照加载完成后，只更新状态徽标与缓存信息，不重建整个面板 */
+  private async refreshStatusOnly(): Promise<void> {
+    const isDesktop = Platform.isDesktopApp;
+    const snapshotWorks = this.plugin.cache.hasMobileData();
+    const effectiveMobile = !isDesktop || (!this.plugin.auth.isAuthorized() && snapshotWorks);
+    const info = this.plugin.cache.getMobileSnapshotInfo();
+    const hasData = info.events > 0 || info.tasks > 0;
+    // 状态徽标：缓存模式有数据即只读，无数据显示未同步
+    if (this.statusBadgeEl && effectiveMobile) {
+      const dot = this.statusBadgeEl.querySelector(".lifeos-status-dot");
+      const text = this.statusBadgeEl.querySelector(".lifeos-status-text");
+      dot?.setAttribute("class", `lifeos-status-dot ${hasData ? "is-ok" : "is-off"}`);
+      if (text) text.textContent = hasData ? "移动端缓存模式（只读）" : "未同步缓存";
+    }
+    if (this.cacheStatusEl) {
+      const el = this.cacheStatusEl;
+      el.empty();
+      const diag = await this.plugin.cache.diagnoseMobileSnapshot();
+      if (hasData) {
+        el.setAttribute("class", "lifeos-cache-status is-ok");
+        el.createSpan({
+          text: `已缓存：${info.events} 个日程、${info.tasks} 条待办` +
+            (info.updatedAt ? ` · 更新于 ${new Date(info.updatedAt).toLocaleString("zh-CN")}` : ""),
+        });
+      } else if (!diag.fileExists) {
+        el.setAttribute("class", "lifeos-cache-status is-off");
+        el.createSpan({
+          text: "未同步缓存：手机上没有 .lifeos/google-cache.json，请在电脑上同步后确认该文件已推送到仓库。",
+        });
+      } else {
+        el.setAttribute("class", "lifeos-cache-status is-off");
+        el.createSpan({
+          text: `缓存文件存在（${diag.fileBytes} 字节）但解析出 ${diag.parsedEvents} 个日程、内存 ${diag.memoryEvents} 个。请点“检查本地缓存”重试。`,
+        });
+      }
+    }
   }
 
   private renderHeader(container: HTMLElement) {
@@ -56,56 +95,70 @@ export class LifeOSSettingTab extends PluginSettingTab {
     const section = this.section(container, "google", "Google 集成", "日历与待办");
 
     const isDesktop = Platform.isDesktopApp;
-    const isAuthed = isDesktop ? this.plugin.auth.isAuthorized() : this.plugin.hasGoogleData();
-    const hasCalendarWrite = isDesktop && this.plugin.auth.hasCalendarWrite();
     const badge = section.createDiv({ cls: "lifeos-status-row" });
-    const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? (isDesktop && !hasCalendarWrite ? "is-off" : "is-ok") : "is-off"}` });
+    this.statusBadgeEl = badge;
+    // 状态判断基于实际数据而非 Platform 静态值（部分移动端版本 isDesktopApp 判定不准）
+    const snapshotWorks = this.plugin.cache.hasMobileData();
+    const effectiveMobile = !isDesktop || (!this.plugin.auth.isAuthorized() && snapshotWorks);
+    const isAuthed = effectiveMobile ? snapshotWorks : this.plugin.auth.isAuthorized();
+    const hasCalendarWrite = !effectiveMobile && this.plugin.auth.hasCalendarWrite();
+    const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? (!effectiveMobile && !hasCalendarWrite ? "is-off" : "is-ok") : "is-off"}` });
     badge.createSpan({
-      text: isDesktop
-        ? (isAuthed
+      text: effectiveMobile
+        ? (isAuthed ? "移动端缓存模式（只读）" : "未同步缓存")
+        : (isAuthed
             ? (hasCalendarWrite ? "已授权（日历可读写）" : "已授权（日历只读）")
-            : "未授权")
-        : (isAuthed ? "移动端缓存模式（只读）" : "未同步缓存"),
+            : "未授权"),
       cls: "lifeos-status-text",
     });
-    if (isDesktop && isAuthed && !hasCalendarWrite) {
+    if (!effectiveMobile && isAuthed && !hasCalendarWrite) {
       section.createEl("p", {
         cls: "lifeos-placeholder",
         text: "当前授权只包含 calendar.readonly，只能读取日历。要使用 AI 创建日程或回写日历，请点击下方按钮重新授权；重新授权会追加 calendar.events 权限。",
       });
     }
-    if (!isDesktop) {
+    // 常驻缓存状态：桌面/移动都显示，一眼看出快照有没有生成/同步
+    const info = this.plugin.cache.getMobileSnapshotInfo();
+    const hasData = info.events > 0 || info.tasks > 0;
+    this.cacheStatusEl = section.createDiv({ cls: `lifeos-cache-status ${hasData ? "is-ok" : "is-off"}` });
+    this.cacheStatusEl.createSpan({
+      text: hasData
+        ? `数据快照：${info.events} 个日程、${info.tasks} 条待办` +
+          (info.updatedAt ? ` · 更新于 ${new Date(info.updatedAt).toLocaleString("zh-CN")}` : "")
+        : "未同步缓存：尚未找到 .lifeos/google-cache.json，请在电脑端同步后确认该文件已推送。",
+    });
+    if (effectiveMobile) {
       section.createEl("p", {
         cls: "lifeos-placeholder",
         text: "移动端不支持 Google 授权。请在桌面端完成授权，插件会把日历与待办快照写入 vault（.lifeos/google-cache.json），随 GitHub 同步后手机即可只读查看。",
       });
-      const cacheRow = section.createDiv({ cls: "lifeos-settings-actions" });
-      const checkBtn = cacheRow.createEl("button", { text: "检查本地缓存", cls: "lifeos-btn mod-cta" });
-      checkBtn.addEventListener("click", async () => {
-        checkBtn.disabled = true;
-        checkBtn.textContent = "检查中…";
-        try {
-          await this.plugin.cache.reloadMobileSnapshot();
-          const info = this.plugin.cache.getMobileSnapshotInfo();
-          if (info.events || info.tasks) {
-            new Notice(
-              `缓存已加载：${info.events} 个日程、${info.tasks} 条待办` +
-              (info.updatedAt ? `（更新于 ${new Date(info.updatedAt).toLocaleString("zh-CN")}）` : ""),
-              6000,
-            );
-          } else {
-            new Notice("未找到可用的 Google 缓存。请确认桌面端已授权并同步过 vault，且 .lifeos/google-cache.json 已推送。", 8000);
-          }
-        } catch (e: any) {
-          new Notice(`检查失败：${e.message}`);
-        } finally {
-          checkBtn.disabled = false;
-          checkBtn.textContent = "检查本地缓存";
-          this.display();
-        }
-      });
-      return;
     }
+    const cacheRow = section.createDiv({ cls: "lifeos-settings-actions" });
+    const checkBtn = cacheRow.createEl("button", { text: "检查本地缓存", cls: "lifeos-btn mod-cta" });
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      checkBtn.textContent = "检查中…";
+      try {
+        await this.plugin.cache.reloadMobileSnapshot();
+        await this.refreshStatusOnly();
+        const refreshed = this.plugin.cache.getMobileSnapshotInfo();
+        if (refreshed.events || refreshed.tasks) {
+          new Notice(
+            `缓存已加载：${refreshed.events} 个日程、${refreshed.tasks} 条待办` +
+            (refreshed.updatedAt ? `（更新于 ${new Date(refreshed.updatedAt).toLocaleString("zh-CN")}）` : ""),
+            6000,
+          );
+        } else {
+          new Notice("未找到可用的 Google 缓存。请确认桌面端已授权并同步过 vault，且 .lifeos/google-cache.json 已推送。", 8000);
+        }
+      } catch (e: any) {
+        new Notice(`检查失败：${e.message}`);
+      } finally {
+        checkBtn.disabled = false;
+        checkBtn.textContent = "检查本地缓存";
+      }
+    });
+    if (effectiveMobile) return;
 
     // 操作按钮
     const actions = section.createDiv({ cls: "lifeos-settings-actions" });

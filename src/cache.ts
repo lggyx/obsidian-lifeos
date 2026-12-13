@@ -153,6 +153,32 @@ export class GoogleCache {
     };
   }
 
+  /** 缓存文件磁盘诊断：判断是文件没同步到手机，还是读取有问题 */
+  async diagnoseMobileSnapshot(): Promise<{
+    fileExists: boolean;
+    fileBytes: number;
+    parsedEvents: number;
+    memoryEvents: number;
+  }> {
+    const adapter = this.plugin.app.vault.adapter;
+    const p = normalizePath(MOBILE_SNAPSHOT_PATH);
+    let fileExists = false, fileBytes = 0, parsedEvents = 0;
+    try {
+      fileExists = await adapter.exists(p);
+      if (fileExists) {
+        const raw = await adapter.read(p);
+        fileBytes = raw.length;
+        try { parsedEvents = (JSON.parse(raw) as MobileSnapshot).events?.length ?? 0; } catch { /* 解析失败 */ }
+      }
+    } catch { /* 读取失败 */ }
+    return {
+      fileExists,
+      fileBytes,
+      parsedEvents,
+      memoryEvents: this.snapshot?.events.length ?? 0,
+    };
+  }
+
   /** 从快照按时间段筛选事件 */
   getSnapshotEvents(start: Date, end: Date): CalendarEvent[] {
     if (!this.snapshot) return [];

@@ -292,9 +292,11 @@ export default class LifeOSPlugin extends Plugin {
     workspace.revealLeaf(leaf);
   }
 
-  /** 是否有可用的 Google 数据（桌面授权，或移动端存在快照） */
+  /** 是否有可用的 Google 数据：桌面授权，或本地存在同步过来的缓存快照 */
   hasGoogleData(): boolean {
-    return this.auth.isAuthorized() || (Platform.isMobileApp && this.cache.hasMobileData());
+    // 不依赖 Platform 静态值：只要内存里有快照数据就算可用，
+    // 桌面端若未授权但有快照，读本地快照也无害。
+    return this.auth.isAuthorized() || this.cache.hasMobileData();
   }
 
   /** Google 写操作是否可用（桌面授权即可写；移动端以队列方式回写） */

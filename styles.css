@@ -410,6 +410,24 @@
 .lifeos-status-text.is-muted {
   color: var(--text-muted);
 }
+.lifeos-cache-status {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  font-size: 0.85em;
+  line-height: 1.5;
+}
+.lifeos-cache-status.is-ok {
+  color: var(--text-success, #7fb069);
+  border-color: color-mix(in srgb, var(--text-success, #7fb069) 40%, transparent);
+}
+.lifeos-cache-status.is-off {
+  color: var(--text-warning, #e0861a);
+  border-color: color-mix(in srgb, var(--text-warning, #e0861a) 40%, transparent);
+}
 
 .lifeos-settings-actions {
   display: flex;

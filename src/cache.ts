@@ -108,10 +108,9 @@ export class GoogleCache {
     } catch {
       // 首次运行没有缓存文件，忽略
     }
-    // 移动端加载桌面同步过来的只读快照
-    if (Platform.isMobileApp) {
-      await this.loadMobileSnapshot();
-    }
+    // 加载快照不依赖 Platform 静态值（其初始化时机在不同端不一致）；
+    // 桌面端读到自己写的快照也无害，移动端则靠它提供只读数据。
+    await this.loadMobileSnapshot();
   }
 
   /** 重新读取 vault 里的移动端快照（同步拉取新文件后调用） */
@@ -119,11 +118,12 @@ export class GoogleCache {
     await this.loadMobileSnapshot();
   }
 
-  /** 移动端若尚未加载到快照，再尝试一次（文件可能刚被同步过来） */
+  /**
+   * 移动端确保快照可用：每次调用都重新读取文件。
+   * 同步插件写入文件不一定触发 vault 事件，只在初始化时读一次会导致快照一直为空。
+   */
   async ensureMobileSnapshot(): Promise<void> {
-    if (Platform.isMobileApp && !this.snapshot) {
-      await this.loadMobileSnapshot();
-    }
+    await this.loadMobileSnapshot();
   }
 
   private async loadMobileSnapshot(): Promise<void> {

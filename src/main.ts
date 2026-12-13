@@ -103,16 +103,21 @@ export default class LifeOSPlugin extends Plugin {
     this.todoIcs = new TodoIcsStore(this.app.vault.adapter);
     await this.loadPendingMutations();
 
-    // 快照文件被同步写入（创建/修改）时，移动端立即重新加载
-    const onSnapshotFile = (file: { path: string }) => {
-      if (file.path === ".lifeos/google-cache.json") {
-        void this.cache.reloadMobileSnapshot().then(() => {
-          if (Platform.isMobileApp) this.refreshViews();
-        });
-      }
+    // 数据文件被同步写入（创建/修改/删除）时，移动端立即重新加载快照与 ICS
+    const dataFiles = new Set([
+      ".lifeos/google-cache.json",
+      ".lifeos/calendar.ics",
+      ".lifeos/tasks.ics",
+    ]);
+    const onDataFile = (file: { path: string }) => {
+      if (!dataFiles.has(file.path)) return;
+      void this.cache.reloadMobileSnapshot().then(() => {
+        if (Platform.isMobileApp) this.refreshViews();
+      });
     };
-    this.registerEvent(this.app.vault.on("create", onSnapshotFile));
-    this.registerEvent(this.app.vault.on("modify", onSnapshotFile));
+    this.registerEvent(this.app.vault.on("create", onDataFile));
+    this.registerEvent(this.app.vault.on("modify", onDataFile));
+    this.registerEvent(this.app.vault.on("delete", onDataFile));
 
     this.auth = new GoogleAuth(
       () => this.settings.clientId,
@@ -176,7 +181,15 @@ export default class LifeOSPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.migrateLegacyView();
-      this.activateTimelineOnce();
+      // 移动端先把快照加载完再打开面板，否则首屏判定为无数据
+      if (Platform.isMobileApp) {
+        void this.cache.ensureMobileSnapshot().then(() => {
+          this.activateTimelineOnce();
+          this.refreshViews();
+        });
+      } else {
+        this.activateTimelineOnce();
+      }
       this.restartRefreshTimer();
       this.restartSyncTimer();
       this.startSnapshotTimer();

@@ -157,6 +157,11 @@ export class TimelineView extends ItemView {
   private async render() {
     const root = this.contentEl;
 
+    // 移动端每次渲染前重载快照，兜住同步插件写文件不触发 vault 事件的情况
+    if (Platform.isMobileApp) {
+      await this.plugin.cache.ensureMobileSnapshot();
+    }
+
     // 重绘前记住输入焦点与光标位置，重绘后恢复，避免同步/定时刷新打断输入
     const active = document.activeElement as HTMLElement | null;
     let focusKey: string | null = null;

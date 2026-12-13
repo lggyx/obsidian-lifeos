@@ -374,10 +374,18 @@ export class GoogleCalendar {
     if (!calendarIds.length) calendarIds = ["primary"];
     this.lastFetchFallback = false;
 
-    // 本地优先：优先读 vault 里的 ICS 镜像，桌面端强制刷新时才访问 Google
+    // 本地优先：优先读 vault 里的 ICS 镜像；移动端 ICS 还没同步下来时回退到快照
+    // 移动端不做任何网络请求（无授权），force 也应只读本地
     if (this.ics) {
       if (!Platform.isDesktopApp) {
-        return this.ics.getRange(start, end);
+        const local = await this.ics.getRange(start, end);
+        if (local.length) return local;
+        if (this.cache) {
+          await this.cache.ensureMobileSnapshot();
+          const snap = this.cache.getSnapshotEvents(start, end);
+          if (snap.length) return snap;
+        }
+        return local;
       }
       if (!force) {
         const local = await this.ics.getRange(start, end);

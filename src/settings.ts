@@ -28,6 +28,18 @@ export class LifeOSSettingTab extends PluginSettingTab {
     this.renderDanger(containerEl);
     this.renderFooter(containerEl);
 
+    // 只读设备（手机）：移除设备端用不到的设置子分区，让设置页更短更清楚。
+    // 各功能已经在代码里做了只读守卫，这里只调整展示，不改变数据。
+    if (this.plugin.isReadOnlyDevice()) {
+      containerEl.querySelectorAll<HTMLElement>(
+        ".lifeos-section-github .lifeos-subsection-summary",
+      ).forEach((summary) => {
+        const title = summary.textContent ?? "";
+        if (/自动同步|数据快照|高级|凭据/.test(title)) summary.closest(".lifeos-subsection")?.remove();
+      });
+      containerEl.querySelector<HTMLElement>(".lifeos-section-danger")?.remove();
+    }
+
     void (async () => {
       await this.plugin.cache.ensureMobileSnapshot();
       // 本地没有快照时，尝试直接从 GitHub 拉取

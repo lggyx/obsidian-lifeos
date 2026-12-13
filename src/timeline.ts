@@ -56,6 +56,10 @@ export class TimelineView extends ItemView {
   /** 改动后的同步状态提示：跨重绘保留，成功后几秒自动消失 */
   private quadSyncStatus: { kind: "syncing" | "ok" | "fail"; text: string } | null = null;
   private quadSyncStatusTimer: number | null = null;
+  /** 是否按手持设备（只读手机/平板）布局：隐藏桌面专属操作，改用窄屏视图 */
+  private handheld = false;
+  /** 时间页（手持设备月视图）里点选的日期：只看这一天的日程 */
+  private timeSelectedDay: Date | null = null;
   /** 顶栏数据状态胶囊：最近一次状态 */
   private dataState: DataState | null = null;
   private dataStateUnsub: (() => void) | null = null;
@@ -193,6 +197,8 @@ export class TimelineView extends ItemView {
     const scrollTop = root.scrollTop;
     root.empty();
     root.addClass("lifeos-timeline");
+    this.handheld = this.plugin.isReadOnlyDevice();
+    root.toggleClass("is-handheld", this.handheld);
 
     await this.renderChrome(root);
     switch (this.tab) {
@@ -236,10 +242,12 @@ export class TimelineView extends ItemView {
 
   /** 顶部：标签切换 + 时间粒度切换 + 前后导航 */
   private async renderChrome(root: HTMLElement) {
+    this.handheld = this.plugin.isReadOnlyDevice();
     const bar = root.createDiv({ cls: "lifeos-tl-topbar" });
+    bar.toggleClass("has-scales", this.tab === "time");
 
     // 左侧标签
-    const tabs = bar.createDiv({ cls: "lifeos-tl-tabs" });
+    const tabs = bar.createDiv({ cls: "lifeos-tl-tabs lifeos-tl-tabs-row" });
     const tabDefs: Array<[Tab, string]> = [
       ["overview", "概览"], ["todos", "待办"], ["time", "时间"], ["projects", "项目组织"], ["canvas", "画板"],
     ];
@@ -253,7 +261,7 @@ export class TimelineView extends ItemView {
 
     // 右侧：时间粒度（仅时间标签显示）+ 导航
     if (this.tab === "time") {
-      const scales = bar.createDiv({ cls: "lifeos-tl-scales" });
+      const scales = bar.createDiv({ cls: "lifeos-tl-scales lifeos-tl-scales-row" });
       for (const s of ["day", "week", "month", "year"] as TimeScale[]) {
         const btn = scales.createEl("button", {
           text: SCALE_LABEL[s],
@@ -261,21 +269,22 @@ export class TimelineView extends ItemView {
         });
         btn.addEventListener("click", () => { this.scale = s; void this.render(); });
       }
-      const nav = bar.createDiv({ cls: "lifeos-tl-nav" });
+      const nav = bar.createDiv({ cls: "lifeos-tl-nav lifeos-tl-datenav" });
       nav.createEl("button", { text: "‹", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(-1));
       nav.createEl("button", { text: "今天", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => { this.anchor = new Date(); void this.render(); });
       nav.createEl("button", { text: "›", cls: "lifeos-tl-navbtn" }).addEventListener("click", () => this.shift(1));
     }
 
     // 所有页签共用的刷新按钮 + 数据状态胶囊
-    const actions = bar.createDiv({ cls: "lifeos-tl-nav" });
+    const actions = bar.createDiv({ cls: "lifeos-tl-nav lifeos-tl-actions" });
     const state = this.dataState ?? this.plugin.dataState?.get() ?? null;
     if (state) {
       const chip = actions.createDiv({ cls: "lifeos-tl-datastate" });
       this.paintDataState(chip, state);
       chip.addEventListener("click", () => void this.showDataStateDetail(this.dataState ?? state));
     }
-    const refreshBtn = actions.createEl("button", { text: "⟳ 刷新", cls: "lifeos-tl-navbtn" });
+    // 手持设备上只放图标，省出宽度给页签
+    const refreshBtn = actions.createEl("button", { text: this.handheld ? "⟳" : "⟳ 刷新", cls: "lifeos-tl-navbtn lifeos-tl-refresh" });
     refreshBtn.setAttribute("aria-label", "刷新（强制拉取最新数据）");
     refreshBtn.addEventListener("click", () => {
       void this.refresh({ force: true });
@@ -366,15 +375,18 @@ export class TimelineView extends ItemView {
     const monthSec = this.ovSection(left, "本月", "lifeos-card-month");
     this.renderOverviewMonth(monthSec);
 
-    // 右栏：AI 录入 + 待办优先级 + 仓库近况
-    const aiSec = this.ovSection(right, "AI 录入", "lifeos-card-ai");
-    this.renderAiQuickCard(aiSec);
+    // 右栏：待办优先级 + 仓库近况；AI 录入仅桌面端（只读设备上没有意义，不占位置）
     const quad = this.ovSection(right, "待办优先级", "lifeos-card-quad");
     const quadBody = quad.createDiv({ cls: "lifeos-mini-quad" });
     void this.renderMiniQuadrants(quadBody, statEls["lifeos-stat-task"]);
     const repo = this.ovSection(right, "仓库近况", "lifeos-card-repo");
     const repoBody = repo.createDiv({ cls: "lifeos-repo-body" });
     void this.renderRepoOverview(repoBody, statEls["lifeos-stat-git"]);
+
+    if (!this.handheld) {
+      const aiSec = this.ovSection(right, "AI 录入", "lifeos-card-ai");
+      this.renderAiQuickCard(aiSec);
+    }
 
     // 项目统计（异步）
     void this.fillProjectStat(statEls["lifeos-stat-proj"]);
@@ -644,29 +656,31 @@ export class TimelineView extends ItemView {
 
       const makeTaskRow = (block: HTMLElement, t: (typeof tasks)[number], listIdValue: string) => {
         const row = block.createDiv({ cls: "lifeos-mini-task" });
-        const check = row.createEl("button", { cls: "lifeos-mini-task-check", attr: { title: "标记完成" } });
-        void check;
-        check.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          // 只读设备不能写：不要把卡片做成“已完成”的样子
-          if (this.plugin.isReadOnlyDevice()) {
-            new Notice("移动端为只读模式，完成任务请在桌面端进行");
-            return;
-          }
-          row.addClass("is-done");
-          try {
-            await this.plugin.queueTaskMutation("complete", listIdValue, t.id);
-            // 与待办页保持一致：完成后清理归类，并自动同步到远端
-            delete this.plugin.settings.taskQuadrants[t.id];
-            await this.plugin.saveSettings();
-            void this.plugin.requestAutoSync();
-            const current = Number(statEl.textContent ?? "0");
-            if (Number.isFinite(current) && current > 0) statEl.setText(String(current - 1));
-            row.remove();
-          } catch {
-            row.removeClass("is-done");
-          }
-        });
+        // 只读设备不显示勾选框：点了也什么都不会发生
+        if (!this.handheld) {
+          const check = row.createEl("button", { cls: "lifeos-mini-task-check", attr: { title: "标记完成" } });
+          check.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            // 只读设备不能写：不要把卡片做成“已完成”的样子
+            if (this.plugin.isReadOnlyDevice()) {
+              new Notice("移动端为只读模式，完成任务请在桌面端进行");
+              return;
+            }
+            row.addClass("is-done");
+            try {
+              await this.plugin.queueTaskMutation("complete", listIdValue, t.id);
+              // 与待办页保持一致：完成后清理归类，并自动同步到远端
+              delete this.plugin.settings.taskQuadrants[t.id];
+              await this.plugin.saveSettings();
+              void this.plugin.requestAutoSync();
+              const current = Number(statEl.textContent ?? "0");
+              if (Number.isFinite(current) && current > 0) statEl.setText(String(current - 1));
+              row.remove();
+            } catch {
+              row.removeClass("is-done");
+            }
+          });
+        }
         const title = row.createSpan({ cls: "lifeos-mini-task-title", text: t.title });
         if (t.due) row.createSpan({ cls: "lifeos-mini-task-due", text: t.due.slice(5, 10) });
         title.addEventListener("click", () => {
@@ -680,6 +694,8 @@ export class TimelineView extends ItemView {
       for (const [q, label] of groups) {
         const list = byQ.get(q)!;
         const block = grid.createDiv({ cls: `lifeos-mini-quad-block q-${q}` });
+        // 手持设备上空象限不占位置（样式里隐藏）
+        block.toggleClass("is-empty", !list.length);
         const head = block.createDiv({ cls: "lifeos-mini-quad-head" });
         head.createEl("span", { cls: "lifeos-mini-quad-label", text: label });
         head.createEl("span", { cls: "lifeos-mini-quad-count", text: String(list.length) });
@@ -1047,52 +1063,57 @@ export class TimelineView extends ItemView {
     wrap.empty();
     wrap.createEl("h3", { text: "待办 · 四象限", cls: "lifeos-tl-heading" });
 
-    const hint = wrap.createDiv({ cls: "lifeos-quad-hint" });
-    hint.createSpan({ text: "拖拽到象限归类 · 选中后按 " });
-    for (const k of ["1", "2", "3", "4", "0", "空格"]) hint.createEl("kbd", { text: k });
-    hint.createSpan({ text: " 操作 · 拖拽归类后自动同步到远端" });
+    // 拖拽/快捷键归类与快速新增只在桌面端存在；只读设备上不渲染，不占位置
+    let addInput: HTMLInputElement | null = null;
+    let addQuad: HTMLSelectElement | null = null;
+    if (!this.handheld) {
+      const hint = wrap.createDiv({ cls: "lifeos-quad-hint" });
+      hint.createSpan({ text: "拖拽到象限归类 · 选中后按 " });
+      for (const k of ["1", "2", "3", "4", "0", "空格"]) hint.createEl("kbd", { text: k });
+      hint.createSpan({ text: " 操作 · 拖拽归类后自动同步到远端" });
 
-    // 快速新增待办
-    const addBar = wrap.createDiv({ cls: "lifeos-todo-add" });
-    const addInput = addBar.createEl("input", {
-      type: "text",
-      placeholder: "添加待办，回车提交…",
-      attr: { "data-lifeos-focus": "todo-add" },
-    });
-    const addQuad = addBar.createEl("select", { cls: "lifeos-todo-add-quad" });
-    const quadChoices: Array<[string, string]> = [
-      ["inbox", "未分类"], ["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"],
-    ];
-    for (const [value, label] of quadChoices) {
-      const opt = document.createElement("option");
-      opt.value = value;
-      opt.textContent = label;
-      addQuad.appendChild(opt);
+      // 快速新增待办
+      const addBar = wrap.createDiv({ cls: "lifeos-todo-add" });
+      addInput = addBar.createEl("input", {
+        type: "text",
+        placeholder: "添加待办，回车提交…",
+        attr: { "data-lifeos-focus": "todo-add" },
+      });
+      addQuad = addBar.createEl("select", { cls: "lifeos-todo-add-quad" });
+      const quadChoices: Array<[string, string]> = [
+        ["inbox", "未分类"], ["1", "重要紧急"], ["2", "重要不紧急"], ["3", "紧急不重要"], ["4", "可不做"],
+      ];
+      for (const [value, label] of quadChoices) {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        addQuad.appendChild(opt);
+      }
+      const addBtn = addBar.createEl("button", { text: "添加", cls: "lifeos-btn mod-cta" });
+      const submitAdd = async () => {
+        const title = addInput!.value.trim();
+        if (!title || !this.taskListId) return;
+        addBtn.disabled = true;
+        addBtn.textContent = "添加中…";
+        try {
+          await this.plugin.queueTaskCreate(this.taskListId, { title, quadrant: addQuad!.value });
+          addInput!.value = "";
+          await this.render();
+        } catch (e: any) {
+          new Notice(`添加失败：${e.message}`);
+        } finally {
+          addBtn.disabled = false;
+          addBtn.textContent = "添加";
+        }
+      };
+      addInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void submitAdd();
+        }
+      });
+      addBtn.addEventListener("click", () => void submitAdd());
     }
-    const addBtn = addBar.createEl("button", { text: "添加", cls: "lifeos-btn mod-cta" });
-    const submitAdd = async () => {
-      const title = addInput.value.trim();
-      if (!title || !this.taskListId) return;
-      addBtn.disabled = true;
-      addBtn.textContent = "添加中…";
-      try {
-        await this.plugin.queueTaskCreate(this.taskListId, { title, quadrant: addQuad.value });
-        addInput.value = "";
-        await this.render();
-      } catch (e: any) {
-        new Notice(`添加失败：${e.message}`);
-      } finally {
-        addBtn.disabled = false;
-        addBtn.textContent = "添加";
-      }
-    };
-    addInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        void submitAdd();
-      }
-    });
-    addBtn.addEventListener("click", () => void submitAdd());
 
     // 缓存本次渲染用到的数据与控件，供拖拽后只重建象限区域
     this.todoTasks = tasks;
@@ -1106,10 +1127,12 @@ export class TimelineView extends ItemView {
     }
   }
 
-  /** 四象限布局（未分类列 + 2×2 象限 + 拖拽），可单独重建而不刷新整页 */
-  private buildQuadLayout(tasks: TaskItem[], addInput: HTMLInputElement, addQuad: HTMLSelectElement): HTMLElement {
+  /** 四象限布局（未分类列 + 2×2 象限 + 拖拽），可单独重建而不刷新整页；addInput/addQuad 为空时不显示“＋” */
+  private buildQuadLayout(tasks: TaskItem[], addInput: HTMLInputElement | null, addQuad: HTMLSelectElement | null): HTMLElement {
     const layout = document.createElement("div");
     layout.addClass("lifeos-quad-layout");
+    const canAdd = !!addInput && !!addQuad;
+    const emptyText = (desk: string) => (this.handheld ? "暂无" : desk);
 
     const zones = new Map<string, HTMLElement>();
     const byQuad = new Map<string, TaskItem[]>();
@@ -1126,15 +1149,17 @@ export class TimelineView extends ItemView {
     const inboxHead = inbox.createDiv({ cls: "lifeos-quad-head" });
     inboxHead.createSpan({ cls: "lifeos-quad-name", text: "待分类" });
     inboxHead.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get("inbox")!.length) });
-    const inboxAdd = inboxHead.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: "添加未分类待办" } });
-    inboxAdd.addEventListener("click", () => {
-      addQuad.value = "inbox";
-      addInput.focus();
-    });
+    if (canAdd) {
+      const inboxAdd = inboxHead.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: "添加未分类待办" } });
+      inboxAdd.addEventListener("click", () => {
+        addQuad!.value = "inbox";
+        addInput!.focus();
+      });
+    }
     const inboxZone = inbox.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": "inbox" } });
     zones.set("inbox", inboxZone);
     if (!byQuad.get("inbox")!.length) {
-      inboxZone.createEl("div", { cls: "lifeos-quad-empty", text: "拖到这里暂存" });
+      inboxZone.createEl("div", { cls: "lifeos-quad-empty", text: emptyText("拖到这里暂存") });
     }
     for (const t of byQuad.get("inbox")!) inboxZone.appendChild(this.buildQuadCard(t));
 
@@ -1147,15 +1172,17 @@ export class TimelineView extends ItemView {
       head.createSpan({ cls: "lifeos-quad-name", text: q.name });
       head.createSpan({ cls: "lifeos-quad-sub", text: q.hint });
       head.createSpan({ cls: "lifeos-quad-count", text: String(byQuad.get(q.id)!.length) });
-      const qAdd = head.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: `添加「${q.name}」待办` } });
-      qAdd.addEventListener("click", () => {
-        addQuad.value = q.id;
-        addInput.focus();
-      });
+      if (canAdd) {
+        const qAdd = head.createEl("button", { text: "＋", cls: "lifeos-quad-add", attr: { title: `添加「${q.name}」待办` } });
+        qAdd.addEventListener("click", () => {
+          addQuad!.value = q.id;
+          addInput!.focus();
+        });
+      }
       const zone = col.createDiv({ cls: "lifeos-quad-zone", attr: { "data-zone": q.id } });
       zones.set(q.id, zone);
       if (!byQuad.get(q.id)!.length) {
-        zone.createEl("div", { cls: "lifeos-quad-empty", text: "拖任务到这里" });
+        zone.createEl("div", { cls: "lifeos-quad-empty", text: emptyText("拖任务到这里") });
       }
       for (const t of byQuad.get(q.id)!) zone.appendChild(this.buildQuadCard(t));
     }
@@ -1189,24 +1216,34 @@ export class TimelineView extends ItemView {
   private buildQuadCard(t: TaskItem): HTMLElement {
     const card = document.createElement("div");
     card.className = "lifeos-qcard" + (this.selectedTaskId === t.id ? " is-selected" : "");
-    card.draggable = true;
+    // 只读设备：不可拖拽、不显示勾选框
+    card.draggable = !this.handheld;
     card.dataset.id = t.id;
 
-    const check = document.createElement("button");
-    check.className = "lifeos-qcheck";
-    check.title = "标记完成";
-    check.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void this.completeTask(t.id);
-    });
-    card.appendChild(check);
+    if (!this.handheld) {
+      const check = document.createElement("button");
+      check.className = "lifeos-qcheck";
+      check.title = "标记完成";
+      check.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.completeTask(t.id);
+      });
+      card.appendChild(check);
+    }
 
     const body = document.createElement("div");
     body.className = "lifeos-qcard-body";
     body.createDiv({ cls: "lifeos-qcard-title", text: t.title });
     if (t.due) body.createDiv({ cls: "lifeos-qcard-due", text: `⏰ ${t.due.slice(0, 10)}` });
 
-    // 简介/备注：点击直接编辑，失焦或 Ctrl+Enter 保存
+    // 简介/备注：点击直接编辑，失焦或 Ctrl+Enter 保存；只读设备只显示已有简介
+    if (this.handheld && !t.notes) {
+      card.appendChild(body);
+      card.addEventListener("click", () => {
+        this.selectedTaskId = t.id;
+      });
+      return card;
+    }
     const note = body.createDiv({
       cls: "lifeos-qcard-note" + (t.notes ? "" : " is-empty"),
       text: t.notes || "＋ 添加简介…",
@@ -1214,6 +1251,8 @@ export class TimelineView extends ItemView {
     note.dataset.lifeosFocus = `note-${t.id}`;
     note.addEventListener("click", (e) => {
       e.stopPropagation();
+      // 只读设备：简介只用于查看，不可编辑
+      if (this.handheld) return;
       card.draggable = false;
       note.contentEditable = "true";
       note.addClass("is-editing");
@@ -1446,10 +1485,72 @@ export class TimelineView extends ItemView {
     wrap.empty();
     wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });
 
+    // 手持设备：月/周/年共用一套“小月历 + 当天日程列表”，不横向挤压
+    if (this.handheld) {
+      this.renderHandheldCalendar(wrap, range);
+      return;
+    }
     if (this.scale === "day") this.renderDayGrid(wrap, range);
     else if (this.scale === "week") this.renderWeekGrid(wrap, range);
     else if (this.scale === "month") this.renderMonthGrid(wrap, range);
     else this.renderYearGrid(wrap, range);
+  }
+
+  /** 手机上的月历视图：紧凑月历位于上方；下方只显示选中日期的日程，名称完整可读 */
+  private renderHandheldCalendar(wrap: HTMLElement, range: { start: Date; end: Date }): void {
+    const monthStart = new Date(range.start.getFullYear(), range.start.getMonth(), 1);
+    const today = new Date();
+    // 选中日期：默认今天（若不在当前月则取当月 1 号），跨月导航后回落到当月 1 号
+    const selected = this.timeSelectedDay && this.timeSelectedDay.getMonth() === monthStart.getMonth()
+      && this.timeSelectedDay.getFullYear() === monthStart.getFullYear()
+      ? this.timeSelectedDay
+      : (today.getMonth() === monthStart.getMonth() && today.getFullYear() === monthStart.getFullYear()
+          ? today : new Date(monthStart));
+    const selectedStart = new Date(selected); selectedStart.setHours(0, 0, 0, 0);
+    const selectedEnd = new Date(selectedStart); selectedEnd.setDate(selectedEnd.getDate() + 1);
+
+    const grid = wrap.createDiv({ cls: "lifeos-hcal-grid" });
+    for (const n of ["一", "二", "三", "四", "五", "六", "日"]) grid.createDiv({ cls: "lifeos-hcal-head", text: n });
+    const offset = (monthStart.getDay() + 6) % 7;
+    for (let i = 0; i < offset; i++) grid.createDiv({ cls: "lifeos-hcal-cell is-empty" });
+    const days = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+    for (let d = 1; d <= days; d++) {
+      const date = new Date(monthStart.getFullYear(), monthStart.getMonth(), d);
+      const cell = grid.createDiv({ cls: "lifeos-hcal-cell" });
+      if (date.toDateString() === today.toDateString()) cell.addClass("is-today");
+      if (date.toDateString() === selected.toDateString()) cell.addClass("is-selected");
+      cell.createSpan({ cls: "lifeos-hcal-day", text: String(d) });
+      const ds = new Date(date); ds.setHours(0, 0, 0, 0);
+      const de = new Date(ds); de.setDate(de.getDate() + 1);
+      const count = this.events.filter((e) => eventOverlapsRange(e, ds, de)).length;
+      if (count) cell.createSpan({ cls: "lifeos-hcal-count", text: String(count) });
+      cell.addEventListener("click", () => {
+        this.timeSelectedDay = date;
+        // 只重绘内容区：先清掉原来的 body，再重新渲染时间页
+        const host = wrap.parentElement;
+        if (!host) return;
+        host.querySelectorAll(".lifeos-tl-body").forEach((el) => el.remove());
+        void this.renderTimeTab(host as HTMLElement);
+      });
+    }
+
+    const head = wrap.createDiv({ cls: "lifeos-hcal-dayhead" });
+    head.createSpan({ text: `${selected.getMonth() + 1}月${selected.getDate()}日 · 周${"日一二三四五六"[selected.getDay()]}` });
+    const list = wrap.createDiv({ cls: "lifeos-tl-daylist lifeos-hcal-list" });
+    const dayEvents = this.events.filter((e) => eventOverlapsRange(e, selectedStart, selectedEnd));
+    if (!dayEvents.length) {
+      list.createEl("div", { cls: "lifeos-placeholder", text: "这一天没有日程" });
+    } else {
+      for (const ev of dayEvents) {
+        const row = list.createDiv({ cls: `lifeos-tl-event ${this.eventColor(ev)}` });
+        const time = ev.allDay ? "全天" : `${String(ev.start.getHours()).padStart(2, "0")}:${String(ev.start.getMinutes()).padStart(2, "0")}`;
+        row.createSpan({ cls: "lifeos-tl-evtime", text: time });
+        row.createSpan({ cls: "lifeos-tl-evtitle", text: ev.title });
+        if (!ev.allDay) row.createSpan({ cls: "lifeos-tl-evdur", text: `${Math.max(1, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000))}min` });
+        row.addEventListener("click", () => this.openEvent(ev));
+      }
+    }
+    this.renderTimeSummary(wrap, range);
   }
 
   private eventColor(ev: CalendarEvent): string {

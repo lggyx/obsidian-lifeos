@@ -2099,3 +2099,148 @@
   .lifeos-todo-add-quad { flex: 1; max-width: none; }
   .lifeos-todo-add button { flex: 1; min-height: 40px; }
 }
+
+/* ===== 手持设备（手机/平板）专属适配 =====
+   以插件自己标记的 .is-handheld 为准，不强依赖 Platform 静态值；
+   桌面窗口即使被缩小到手机宽度也不会套用这些规则。 */
+.is-handheld {
+  /* Obsidian 手机版给 view-content 加了 --view-top-spacing 的 margin，
+     这里用等量负边距把内容上移，再把空间放回 padding，避免顶部空白和滚动时从缝隙透出。 */
+  margin-top: calc(-1 * var(--view-top-spacing, 0px)) !important;
+  padding-top: var(--view-top-spacing, 0px) !important;
+  padding-left: 12px !important;
+  padding-right: 12px !important;
+  /* 底部悬浮工具栏（返回/前进/搜索/新建/标签页/菜单）会盖住内容 */
+  padding-bottom: calc(var(--mobile-toolbar-height, 52px) + 24px) !important;
+}
+.is-handheld .lifeos-tl-topbar {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "tabs tabs" "navigate actions";
+  gap: 8px 10px;
+  padding: 6px 0 8px !important;
+  margin-bottom: 10px;
+  align-items: center;
+  border-radius: 0;
+  background: var(--background-primary);
+}
+.is-handheld .lifeos-tl-tabs-row { grid-area: tabs; }
+.is-handheld .lifeos-tl-scales-row { grid-area: navigate; }
+.is-handheld .lifeos-tl-datenav { grid-area: navigate; }
+.is-handheld .lifeos-tl-actions { grid-area: actions; justify-content: flex-end; }
+/* 时间页：粒度与日期导航挤在同一格，内部横向滚动 */
+.is-handheld .lifeos-tl-scales-row {
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  min-width: 0;
+  scrollbar-width: none;
+}
+.is-handheld .lifeos-tl-scales-row::-webkit-scrollbar { display: none; }
+.is-handheld .lifeos-tl-scale { flex: 0 0 auto; padding: 6px 14px; min-height: 34px; }
+.is-handheld .lifeos-tl-datenav { gap: 6px; min-width: 0; }
+.is-handheld .lifeos-tl-navbtn {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 0.85em;
+}
+.is-handheld .lifeos-tl-refresh { min-width: 40px; padding: 5px 10px; }
+.is-handheld .lifeos-tl-datastate {
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 4px 8px;
+  font-size: 0.78em;
+}
+/* 概览：统计卡 2×2，右栏待办与仓库全宽单列 */
+.is-handheld .lifeos-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; }
+.is-handheld .lifeos-stat-card { padding: 10px 12px; }
+.is-handheld .lifeos-stat-value { font-size: 1.5em; }
+.is-handheld .lifeos-ov-two-col,
+.is-handheld .lifeos-ov-bottom,
+.is-handheld .lifeos-ov-secondary { display: flex !important; flex-direction: column; gap: 10px; }
+.is-handheld .lifeos-mini-quad-grid { grid-template-columns: 1fr; }
+.is-handheld .lifeos-mini-quad-block { min-height: 0; padding: 10px 12px; }
+/* 空象限不展示：手机上没有意义，白占一整块 */
+.is-handheld .lifeos-mini-quad-block.is-empty,
+.is-handheld .lifeos-mini-inbox-block { display: none; }
+.is-handheld .lifeos-mini-task { padding: 8px 0; }
+.is-handheld .lifeos-mini-task-title { font-size: 0.95em; }
+/* 待办页：只读模式下没有输入项，象限堆叠，空区域压缩 */
+.is-handheld .lifeos-quad-layout { display: flex !important; flex-direction: column; gap: 10px; }
+.is-handheld .lifeos-quad-matrix { display: flex !important; flex-direction: column; gap: 10px; }
+.is-handheld .lifeos-quad-col { min-height: 0; }
+.is-handheld .lifeos-quad-zone { max-height: none; padding: 0 8px 8px; }
+.is-handheld .lifeos-quad-empty { padding: 8px; font-size: 0.8em; }
+.is-handheld .lifeos-qcard { padding: 10px 12px; }
+/* 时间页：紧凑月历 + 当天日程列表 */
+.lifeos-hcal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.lifeos-hcal-head { text-align: center; font-size: 0.72em; color: var(--text-faint); padding: 3px 0; }
+.lifeos-hcal-cell {
+  position: relative;
+  min-height: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  font-size: 0.85em;
+}
+.lifeos-hcal-cell.is-empty { border-color: transparent; background: transparent; }
+.lifeos-hcal-cell.is-selected { border-color: var(--interactive-accent); box-shadow: inset 0 0 0 1px var(--interactive-accent); }
+.lifeos-hcal-cell.is-today .lifeos-hcal-day { color: var(--text-accent); font-weight: 700; }
+.lifeos-hcal-count { font-size: 0.6em; color: var(--text-muted); line-height: 1; }
+.lifeos-hcal-dayhead {
+  margin: 16px 0 8px;
+  font-weight: 650;
+  font-size: 1em;
+  color: var(--text-normal);
+}
+.is-handheld .lifeos-hcal-list .lifeos-tl-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.is-handheld .lifeos-hcal-list .lifeos-tl-evtime { flex: 0 0 46px; }
+.is-handheld .lifeos-hcal-list .lifeos-tl-evtitle { flex: 1 1 60%; white-space: normal; overflow: visible; text-overflow: clip; font-size: 0.95em; }
+.is-handheld .lifeos-hcal-list .lifeos-tl-evdur { flex: 0 0 auto; font-size: 0.78em; }
+/* 画板预览：手机上限制高度，避免一张空卡片占满一屏 */
+.is-handheld .lifeos-canvas-preview { max-height: 180px; }
+/* 设置页：只读设备不需要的分区由渲染时直接移除；这里只做窄屏间距优化 */
+@media (max-width: 420px) {
+  .is-handheld { padding-left: 10px !important; padding-right: 10px !important; }
+  .is-handheld .lifeos-tl-tab { flex: 0 0 auto; padding: 7px 11px; min-height: 36px; font-size: 13px; }
+  .is-handheld .lifeos-tl-scales-row { max-width: 48vw; }
+}
+
+/* 手持设备顶栏：覆盖上面 820px 通用规则，确保严格两行且不重叠 */
+.is-handheld.lifeos-timeline .lifeos-tl-topbar {
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  grid-template-areas: "tabs tabs" "navigate actions" !important;
+  gap: 8px 10px !important;
+  align-items: center !important;
+}
+.is-handheld.lifeos-timeline .lifeos-tl-topbar .lifeos-tl-tabs-row { grid-area: tabs !important; }
+.is-handheld.lifeos-timeline .lifeos-tl-topbar .lifeos-tl-scales-row { grid-area: navigate !important; }
+.is-handheld.lifeos-timeline .lifeos-tl-topbar .lifeos-tl-datenav { grid-area: navigate !important; }
+.is-handheld.lifeos-timeline .lifeos-tl-topbar .lifeos-tl-actions { grid-area: actions !important; justify-content: flex-end !important; }
+/* 时间页：粒度与日期导航两行分开，避免互相挤压 */
+.is-handheld.lifeos-timeline .lifeos-tl-topbar.has-scales {
+  grid-template-areas: "tabs tabs" "scales scales" "navigate actions" !important;
+}
+.is-handheld.lifeos-timeline .lifeos-tl-topbar.has-scales .lifeos-tl-scales-row { grid-area: scales !important; }
+.is-handheld.lifeos-timeline .lifeos-tl-topbar.has-scales .lifeos-tl-datenav { grid-area: navigate !important; }
+/* 观察截图确认顶栏后再决定是否给 scales 单独一行；此处先按 3 行结构处理 */
+
+/* 手持设备：右栏 AI 卡片移除后，主容器仍是两列轨道会留下空列，改为单列全宽 */
+.is-handheld.lifeos-timeline .lifeos-ov-main { display: flex !important; flex-direction: column; gap: 10px; }
+.is-handheld.lifeos-timeline .lifeos-ov-left,
+.is-handheld.lifeos-timeline .lifeos-ov-right { display: contents; }
+/* 左/右栏的卡片按顺序撑满整行宽度 */
+.is-handheld.lifeos-timeline .lifeos-ov-left > .lifeos-section,
+.is-handheld.lifeos-timeline .lifeos-ov-right > .lifeos-section { width: 100%; }

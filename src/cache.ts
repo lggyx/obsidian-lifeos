@@ -1,9 +1,18 @@
 // 本地缓存：日历事件按查询区间缓存、待办按任务列表缓存
 // 存放在插件目录 cache.json（已被同步忽略），避免每次打开面板都请求 Google
 
-import { Platform, normalizePath } from "obsidian";
+import { Platform, normalizePath, requestUrl } from "obsidian";
 import type { Plugin } from "obsidian";
 import type { CalendarEvent, TaskItem } from "./google";
+
+/** base64 → UTF-8 文本（不依赖 Buffer，移动端可用） */
+function base64ToUtf8(b64: string): string {
+  const clean = b64.replace(/\s/g, "");
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
 
 interface SerializedEvent {
   id: string;
@@ -151,6 +160,52 @@ export class GoogleCache {
       tasks: (this.snapshot?.taskLists ?? []).reduce((n, l) => n + l.items.length, 0),
       updatedAt: this.snapshot?.updatedAt ?? null,
     };
+  }
+
+  /**
+   * 移动端兜底：本地没有缓存文件时，直接从 GitHub 仓库拉取快照写入 vault。
+   * 这样即使外部同步工具没有把点开头的 .lifeos 目录拉下来，插件也能自给自足。
+   */
+  async fetchSnapshotFromGithub(): Promise<boolean> {
+    const p = this.plugin as any;
+    const token = p.settings?.ghToken;
+    const owner = p.settings?.ghOwner;
+    const repo = p.settings?.ghRepo;
+    const branch = p.settings?.ghBranch || "main";
+    if (!token || !owner || !repo) return false;
+    try {
+      const path = encodeURIComponent(MOBILE_SNAPSHOT_PATH);
+      const res = await requestUrl({
+        url: `https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`,
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        throw: false,
+      });
+      if (res.status < 200 || res.status >= 300) return false;
+      const data = typeof res.json === "function" ? res.json() : JSON.parse(res.text);
+      const text = base64ToUtf8(data.content ?? "");
+      const parsed = JSON.parse(text) as MobileSnapshot;
+      if (parsed?.version !== 1) return false;
+      // 写入 vault（移动端 adapter 可直接写）
+      const adapter = this.plugin.app.vault.adapter;
+      const dest = normalizePath(MOBILE_SNAPSHOT_PATH);
+      const dir = dest.includes("/") ? dest.slice(0, dest.lastIndexOf("/")) : "";
+      if (dir && !(await adapter.exists(dir))) {
+        try { await adapter.mkdir(dir); } catch { /* 已存在 */ }
+      }
+      if (!(await adapter.exists(dest)) || (await adapter.read(dest)) !== text) {
+        await adapter.write(dest, text);
+      }
+      this.snapshot = parsed;
+      return true;
+    } catch (e) {
+      console.error("[lifeos] 从 GitHub 拉取快照失败", e);
+      return false;
+    }
   }
 
   /** 缓存文件磁盘诊断：判断是文件没同步到手机，还是读取有问题 */

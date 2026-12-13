@@ -28,7 +28,14 @@ export class LifeOSSettingTab extends PluginSettingTab {
     this.renderDanger(containerEl);
     this.renderFooter(containerEl);
 
-    void this.plugin.cache.ensureMobileSnapshot().then(() => this.refreshStatusOnly());
+    void (async () => {
+      await this.plugin.cache.ensureMobileSnapshot();
+      // 本地没有快照时，尝试直接从 GitHub 拉取
+      if (!this.plugin.cache.hasMobileData()) {
+        await this.plugin.cache.fetchSnapshotFromGithub();
+      }
+      await this.refreshStatusOnly();
+    })();
   }
 
   /** 快照加载完成后，只更新状态徽标与缓存信息，不重建整个面板 */
@@ -140,6 +147,10 @@ export class LifeOSSettingTab extends PluginSettingTab {
       checkBtn.textContent = "检查中…";
       try {
         await this.plugin.cache.reloadMobileSnapshot();
+        // 本地仍无数据时直接从 GitHub 拉取
+        if (!this.plugin.cache.hasMobileData()) {
+          await this.plugin.cache.fetchSnapshotFromGithub();
+        }
         await this.refreshStatusOnly();
         const refreshed = this.plugin.cache.getMobileSnapshotInfo();
         if (refreshed.events || refreshed.tasks) {

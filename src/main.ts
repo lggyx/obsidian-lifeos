@@ -187,12 +187,17 @@ export default class LifeOSPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.migrateLegacyView();
-      // 移动端先把快照加载完再打开面板，否则首屏判定为无数据
+      // 移动端先把快照加载完再打开面板，否则首屏判定为无数据；
+      // 本地没有时直接从 GitHub 拉取缓存（不依赖外部同步工具拉隐藏目录）
       if (Platform.isMobileApp) {
-        void this.cache.ensureMobileSnapshot().then(() => {
+        void (async () => {
+          await this.cache.ensureMobileSnapshot();
+          if (!this.cache.hasMobileData()) {
+            await this.cache.fetchSnapshotFromGithub();
+          }
           this.activateTimelineOnce();
           this.refreshViews();
-        });
+        })();
       } else {
         this.activateTimelineOnce();
       }

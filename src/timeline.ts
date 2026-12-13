@@ -49,6 +49,13 @@ export class TimelineView extends ItemView {
   private aiAttachments: AiAttachment[] = [];
   /** 概览月历当前月份 */
   private overviewMonth = new Date();
+  /** 待办页本次渲染用到的任务与控件：拖拽后只重建象限区域，不刷新整页 */
+  private todoTasks: TaskItem[] = [];
+  private todoAddInput: HTMLInputElement | null = null;
+  private todoAddQuad: HTMLSelectElement | null = null;
+  /** 改动后的同步状态提示：跨重绘保留，成功后几秒自动消失 */
+  private quadSyncStatus: { kind: "syncing" | "ok" | "fail"; text: string } | null = null;
+  private quadSyncStatusTimer: number | null = null;
   /** 顶栏数据状态胶囊：最近一次状态 */
   private dataState: DataState | null = null;
   private dataStateUnsub: (() => void) | null = null;
@@ -182,6 +189,8 @@ export class TimelineView extends ItemView {
       }
     }
 
+    // 重绘保留滚动位置：自动同步后的刷新不应把页面跳回顶部
+    const scrollTop = root.scrollTop;
     root.empty();
     root.addClass("lifeos-timeline");
 
@@ -194,6 +203,7 @@ export class TimelineView extends ItemView {
       case "canvas": await this.renderCanvasTab(root); break;
     }
     this.forceNext = false;
+    root.scrollTop = scrollTop;
 
     // 恢复焦点与光标
     if (focusKey) {
@@ -638,9 +648,18 @@ export class TimelineView extends ItemView {
         void check;
         check.addEventListener("click", async (e) => {
           e.stopPropagation();
+          // 只读设备不能写：不要把卡片做成“已完成”的样子
+          if (this.plugin.isReadOnlyDevice()) {
+            new Notice("移动端为只读模式，完成任务请在桌面端进行");
+            return;
+          }
           row.addClass("is-done");
           try {
             await this.plugin.queueTaskMutation("complete", listIdValue, t.id);
+            // 与待办页保持一致：完成后清理归类，并自动同步到远端
+            delete this.plugin.settings.taskQuadrants[t.id];
+            await this.plugin.saveSettings();
+            void this.plugin.requestAutoSync();
             const current = Number(statEl.textContent ?? "0");
             if (Number.isFinite(current) && current > 0) statEl.setText(String(current - 1));
             row.remove();
@@ -1031,7 +1050,7 @@ export class TimelineView extends ItemView {
     const hint = wrap.createDiv({ cls: "lifeos-quad-hint" });
     hint.createSpan({ text: "拖拽到象限归类 · 选中后按 " });
     for (const k of ["1", "2", "3", "4", "0", "空格"]) hint.createEl("kbd", { text: k });
-    hint.createSpan({ text: " 操作" });
+    hint.createSpan({ text: " 操作 · 拖拽归类后自动同步到远端" });
 
     // 快速新增待办
     const addBar = wrap.createDiv({ cls: "lifeos-todo-add" });
@@ -1075,7 +1094,22 @@ export class TimelineView extends ItemView {
     });
     addBtn.addEventListener("click", () => void submitAdd());
 
-    const layout = wrap.createDiv({ cls: "lifeos-quad-layout" });
+    // 缓存本次渲染用到的数据与控件，供拖拽后只重建象限区域
+    this.todoTasks = tasks;
+    this.todoAddInput = addInput;
+    this.todoAddQuad = addQuad;
+    wrap.appendChild(this.buildQuadLayout(tasks, addInput, addQuad));
+    this.paintQuadSyncStatus();
+
+    if (!tasks.length) {
+      wrap.createEl("div", { cls: "lifeos-placeholder", text: "没有未完成的待办 ✨" });
+    }
+  }
+
+  /** 四象限布局（未分类列 + 2×2 象限 + 拖拽），可单独重建而不刷新整页 */
+  private buildQuadLayout(tasks: TaskItem[], addInput: HTMLInputElement, addQuad: HTMLSelectElement): HTMLElement {
+    const layout = document.createElement("div");
+    layout.addClass("lifeos-quad-layout");
 
     const zones = new Map<string, HTMLElement>();
     const byQuad = new Map<string, TaskItem[]>();
@@ -1142,10 +1176,14 @@ export class TimelineView extends ItemView {
         if (id) void this.moveTask(id, zoneId);
       });
     }
+    return layout;
+  }
 
-    if (!tasks.length) {
-      wrap.createEl("div", { cls: "lifeos-placeholder", text: "没有未完成的待办 ✨" });
-    }
+  /** 只重建象限区域：拖拽归类后卡片立即出现在新象限，不刷新整页 */
+  private rebuildQuadLayout(): void {
+    const old = this.contentEl.querySelector<HTMLElement>(".lifeos-quad-layout");
+    if (!old || !this.todoAddInput || !this.todoAddQuad) return;
+    old.replaceWith(this.buildQuadLayout(this.todoTasks, this.todoAddInput, this.todoAddQuad));
   }
 
   private buildQuadCard(t: TaskItem): HTMLElement {
@@ -1227,34 +1265,126 @@ export class TimelineView extends ItemView {
     }
   }
 
+  /**
+   * 拖拽或快捷键归类：卡片立即移到新象限（只重建象限区域），
+   * 同时自动同步到远端，并把这次同步的真实结果显示在待办页。
+   */
   private async moveTask(id: string, zone: string) {
-    this.plugin.settings.taskQuadrants[id] = zone;
-    await this.plugin.saveSettings();
-    this.selectedTaskId = id;
-    // 局部：卡片的 quadrant 分类变化需要重排，只重建象限容器
-    const holder = this.contentEl.querySelector(".lifeos-quad-layout");
-    if (holder) {
-      const placeholder = holder.createDiv({ cls: "lifeos-placeholder", text: "归类已保存，刷新后生效" });
-      window.setTimeout(() => placeholder.remove(), 1600);
+    if (this.plugin.isReadOnlyDevice()) {
+      new Notice("移动端为只读模式，归类请在桌面端进行");
+      return;
     }
+    const map = this.plugin.settings.taskQuadrants;
+    if (map[id] === zone) return;
+    const previous = map[id];
+    map[id] = zone;
+    this.selectedTaskId = id;
+    try {
+      await this.plugin.saveSettings();
+    } catch (e: any) {
+      if (previous === undefined) delete map[id];
+      else map[id] = previous;
+      new Notice(`归类保存失败：${e.message}`);
+      return;
+    }
+    this.rebuildQuadLayout();
     this.refreshQuadCard(id);
+    await this.showAutoSyncStatus("归类已保存，正在同步到远端…");
   }
 
   private async completeTask(id: string) {
     if (!this.taskListId) return;
+    if (this.plugin.isReadOnlyDevice()) {
+      new Notice("移动端为只读模式，完成任务请在桌面端进行");
+      return;
+    }
     try {
       await this.plugin.queueTaskMutation("complete", this.taskListId, id);
       delete this.plugin.settings.taskQuadrants[id];
       await this.plugin.saveSettings();
       if (this.selectedTaskId === id) this.selectedTaskId = null;
-      // 局部：让卡片淡出移除，不重绘整页
-      for (const card of this.contentEl.querySelectorAll<HTMLElement>(`.lifeos-qcard[data-id="${CSS.escape(id)}"]`)) {
-        card.addClass("is-done-out");
-        window.setTimeout(() => card.remove(), 260);
-      }
+      // 局部更新：从当前列表移除并重排象限区域，各象限计数随之正确
+      this.todoTasks = this.todoTasks.filter((t) => t.id !== id);
+      this.rebuildQuadLayout();
+      await this.showAutoSyncStatus("待办已完成，正在同步到远端…");
     } catch (e: any) {
       new Notice(`操作失败：${e.message}`);
     }
+  }
+
+  /**
+   * 归类改动已落盘后，显式发起一次自动同步，并把真实结果显示在待办页。
+   * 这里直接拿同步的 Promise 来等，不依赖“事后再问有没有同步在进行”。
+   */
+  private async showAutoSyncStatus(startText: string): Promise<void> {
+    const sync = this.plugin.requestAutoSync();
+    if (!sync) {
+      this.quadSyncStatus = { kind: "fail", text: "已保存在本地（未配置 GitHub 同步，不会推送到远端）" };
+      this.paintQuadSyncStatus();
+      return;
+    }
+    this.quadSyncStatus = { kind: "syncing", text: startText };
+    this.paintQuadSyncStatus();
+
+    let synced = false;
+    try {
+      await sync;
+      switch (this.plugin.lastSyncOutcome) {
+        case "pushed":
+          this.quadSyncStatus = { kind: "ok", text: "已同步到远端" };
+          synced = true;
+          break;
+        case "none":
+          this.quadSyncStatus = { kind: "ok", text: "远端已是最新" };
+          synced = true;
+          break;
+        case "pulled":
+          this.quadSyncStatus = this.plugin.settings.autoSyncMode === "pull-only"
+            ? { kind: "fail", text: "已保存在本地（同步模式为只拉取，不会推送到远端）" }
+            : { kind: "ok", text: "远端已是最新" };
+          synced = this.plugin.settings.autoSyncMode !== "pull-only";
+          break;
+        case "cancelled":
+          this.quadSyncStatus = { kind: "fail", text: "已取消同步，改动保存在本地，下次同步时推送" };
+          break;
+        case "conflicts":
+          this.quadSyncStatus = { kind: "fail", text: "有冲突待解决，解决后这次改动会一并同步" };
+          break;
+        default:
+          this.quadSyncStatus = { kind: "fail", text: "已保存在本地，尚未确认是否同步" };
+      }
+    } catch (e: any) {
+      this.quadSyncStatus = { kind: "fail", text: `已保存在本地，同步失败：${e.message}` };
+    }
+    this.paintQuadSyncStatus();
+    if (synced) {
+      if (this.quadSyncStatusTimer !== null) window.clearTimeout(this.quadSyncStatusTimer);
+      this.quadSyncStatusTimer = window.setTimeout(() => {
+        this.quadSyncStatus = null;
+        this.quadSyncStatusTimer = null;
+        this.paintQuadSyncStatus();
+      }, 4000);
+    }
+  }
+
+  /** 把同步状态画到待办页提示行下方；整页重绘后也会保留，直到状态被替换或自动消失 */
+  private paintQuadSyncStatus(): void {
+    const existing = this.contentEl.querySelector<HTMLElement>(".lifeos-quad-syncstatus");
+    const status = this.quadSyncStatus;
+    if (!status) {
+      existing?.remove();
+      return;
+    }
+    let el = existing;
+    if (!el) {
+      const hint = this.contentEl.querySelector<HTMLElement>(".lifeos-quad-hint");
+      if (!hint) return; // 不在待办页：状态留在字段里，回到待办页时再显示
+      el = document.createElement("div");
+      hint.after(el);
+    }
+    el.className = `lifeos-quad-syncstatus is-${status.kind}`;
+    el.setAttribute("role", "status");
+    el.setText(status.text);
   }
 
   private async handleQuadrantKey(e: KeyboardEvent) {

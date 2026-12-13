@@ -387,7 +387,7 @@ export class LifeOSSettingTab extends PluginSettingTab {
     } else {
       new Setting(syncSection)
         .setName("同步模式")
-        .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。命令面板的“按设置的同步模式”和定时同步都遵循此选择；概览页三个按钮可临时覆盖。")
+        .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。命令面板的“按设置的同步模式”、定时同步，以及归类待办后的自动同步都遵循此选择；概览页三个按钮可临时覆盖。")
         .addDropdown((d) =>
           d
             .addOption("two-way", "双向合并")

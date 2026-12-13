@@ -1150,6 +1150,34 @@
   gap: 3px;
   flex-wrap: wrap;
 }
+/* 归类后的同步状态：同步中 / 已同步 / 未推送（如实反映结果） */
+.lifeos-quad-syncstatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+.lifeos-quad-syncstatus::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+.lifeos-quad-syncstatus.is-syncing { color: var(--text-muted); }
+.lifeos-quad-syncstatus.is-syncing::before { animation: lifeos-sync-pulse 1s ease-in-out infinite; }
+.lifeos-quad-syncstatus.is-ok { color: var(--text-success, #7fb069); }
+.lifeos-quad-syncstatus.is-fail { color: var(--text-warning, #e0861a); }
+@keyframes lifeos-sync-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
 .lifeos-quad-layout {
   display: grid;
   grid-template-columns: minmax(220px, 0.8fr) 2fr;

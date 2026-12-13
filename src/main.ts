@@ -100,6 +100,12 @@ export default class LifeOSPlugin extends Plugin {
   private syncTimer: number | null = null;
   /** 本轮待解决的冲突（供“继续解决”按钮使用） */
   pendingConflicts: ConflictItem[] = [];
+  /** 最近一次同步的实际结果，供界面如实提示这次到底有没有推上去 */
+  lastSyncOutcome: "pushed" | "pulled" | "none" | "cancelled" | "conflicts" | null = null;
+  /** 自动同步（归类等本地改动后触发）的合并与排队状态 */
+  private autoSyncWanted = false;
+  private autoSyncRunning = false;
+  private autoSyncDone: Promise<string | null> | null = null;
   /** 触发冲突时正在使用的同步模式，解决后按原模式继续 */
   private pendingSyncMode: SyncMode = "two-way";
 
@@ -471,6 +477,8 @@ export default class LifeOSPlugin extends Plugin {
         }
         new Notice("已创建 Google 待办");
         try { await this.refreshMobileSnapshot(); } catch { /* 下轮重试 */ }
+        // 带象限的新建会改归类文件；等快照刷新完再同步，推上去的才是完整数据
+        if (data.quadrant && createdId) void this.requestAutoSync();
         return;
       } catch (e: any) {
         new Notice(`Google 创建失败，已转为本地队列：${e.message}`);
@@ -491,15 +499,17 @@ export default class LifeOSPlugin extends Plugin {
   async flushPendingMutations(): Promise<number> {
     if (!this.canWriteGoogle() || !this.pendingMutations.length) return 0;
     let ok = 0;
+    let quadrantTouched = false;
     for (const item of [...this.pendingMutations]) {
       try {
-        if (item.op === "complete" && item.taskId && item.listId) await this.tasks.completeTask(item.listId, item.taskId);
-        else if (item.op === "update" && item.taskId && item.listId && item.patch) await this.tasks.updateTask(item.listId, item.taskId, item.patch);
+        if (item.op === "complete" && item.taskId && item.listId) await this.tasks.completeTask(item.taskId, item.listId);
+        else if (item.op === "update" && item.taskId && item.listId && item.patch) await this.tasks.updateTask(item.taskId, item.listId, item.patch);
         else if (item.op === "create" && item.create && item.listId) {
           const newId = await this.tasks.insertTask(item.listId, item.create);
           if (newId && item.create.quadrant) {
             this.settings.taskQuadrants[newId] = item.create.quadrant;
             await this.saveSettings();
+            quadrantTouched = true;
           }
         } else if (item.op === "create_event" && item.event) {
           if (!this.canWriteCalendar()) throw new Error("缺少 calendar.events 权限");
@@ -514,6 +524,7 @@ export default class LifeOSPlugin extends Plugin {
       await this.savePendingMutations();
       await this.refreshMobileSnapshot();
       new Notice(`已回写 ${ok} 项修改到 Google`);
+      if (quadrantTouched) void this.requestAutoSync();
     }
     return ok;
   }
@@ -628,6 +639,41 @@ export default class LifeOSPlugin extends Plugin {
   }
 
   /**
+   * 本地改动后的自动同步（按设置的同步模式执行，与点击同步按钮等价）。
+   * 由改动方在相关文件全部写完后显式调用，并拿返回的 Promise 等待结果。
+   * 同步进行中时再次触发会合并成一次后续执行；若此时有手动或定时的同步在跑，
+   * 先等它结束，避免报“正在同步中”而丢掉这次改动。
+   * 只读设备或未配置 GitHub 时返回 null（表示不会同步）。
+   */
+  requestAutoSync(): Promise<string | null> | null {
+    if (this.isReadOnlyDevice() || !this.settings.ghToken) return null;
+    this.autoSyncWanted = true;
+    if (this.autoSyncRunning && this.autoSyncDone) return this.autoSyncDone;
+    this.autoSyncRunning = true;
+    const run = (async () => {
+      try {
+        let last: string | null = null;
+        while (this.autoSyncWanted) {
+          this.autoSyncWanted = false;
+          const waitFrom = Date.now();
+          while (this.syncing && Date.now() - waitFrom < 180_000) {
+            await new Promise((r) => window.setTimeout(r, 400));
+          }
+          last = await this.doSync(this.settings.autoSyncMode);
+        }
+        return last;
+      } finally {
+        this.autoSyncRunning = false;
+        this.autoSyncDone = null;
+      }
+    })();
+    // 没有界面在等待时也要吞掉异常，避免未处理的 Promise 拒绝
+    run.catch((e) => console.error("[lifeos] 自动同步失败", e));
+    this.autoSyncDone = run;
+    return run;
+  }
+
+  /**
    * 同步入口。mode:
    * - two-way 双向合并后推送（默认）
    * - push-only 只推本地改动到远端，不拉远端变更
@@ -646,9 +692,11 @@ export default class LifeOSPlugin extends Plugin {
     // 上轮冲突尚未解决：只重开合并窗口，不重算计划
     if (this.pendingConflicts.length) {
       this.openMergeModal();
+      this.lastSyncOutcome = "conflicts";
       return null;
     }
 
+    this.lastSyncOutcome = null;
     this.syncing = true;
     try {
       const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, effectiveMode);
@@ -663,7 +711,10 @@ export default class LifeOSPlugin extends Plugin {
             `远端分支有比本机更新的提交（${when}，${plan.remoteHead.slice(0, 7)}）。\n\n` +
             `这可能来自其他设备。继续会基于最新远端计算；若选择“只推送”，本地仍可能覆盖远端同名文件。\n\n继续？`,
           );
-          if (!proceed) return null;
+          if (!proceed) {
+            this.lastSyncOutcome = "cancelled";
+            return null;
+          }
         }
       }
 
@@ -671,9 +722,12 @@ export default class LifeOSPlugin extends Plugin {
       if (plan.firstSync && plan.upload.length > 0 && plan.remoteHead) {
         const proceed = window.confirm(
           `这是首次建立同步基准。\n\n本地将上传 ${plan.upload.length} 个文件，远端当前 commit 为 ${plan.remoteHead.slice(0, 7)}。\n\n` +
-          `注意：首次同步以本地为准，远端新增文件将被拉取到本地；同名但内容不同的文件会进入冲突处理。\n\n继续？`,
+            `注意：首次同步以本地为准，远端新增文件将被拉取到本地；同名但内容不同的文件会进入冲突处理。\n\n继续？`,
         );
-        if (!proceed) return null;
+        if (!proceed) {
+          this.lastSyncOutcome = "cancelled";
+          return null;
+        }
       }
 
       // 单向模式：只保留该方向的操作。冲突一律交给用户弹窗决定，不再静默选边。
@@ -689,6 +743,7 @@ export default class LifeOSPlugin extends Plugin {
         this.pendingConflicts = plan.conflicts;
         this.pendingSyncMode = effectiveMode;
         this.openMergeModal();
+        this.lastSyncOutcome = "conflicts";
         return null;
       }
       return await this.pushPlan(plan, effectiveMode === "pull-only");
@@ -856,7 +911,7 @@ export default class LifeOSPlugin extends Plugin {
       await this.trashVaultFile(path);
     }
 
-    // pull-only 到此为止：本地已同步到远端 HEAD，不向远端写任何东西
+    // pull-only 到此为止：本地已同步到远端 HEAD，不向远端写任何内容
     if (pullOnly) {
       this.settings.lastSyncedCommit = plan.remoteHead;
       this.settings.lastSyncedAt = new Date().toISOString();
@@ -870,6 +925,7 @@ export default class LifeOSPlugin extends Plugin {
           true,
         );
       }
+      this.lastSyncOutcome = "pulled";
       this.dataState?.refreshSoon();
       return null;
     }
@@ -881,6 +937,8 @@ export default class LifeOSPlugin extends Plugin {
       this.settings.lastSyncedCommit = plan.remoteHead;
       this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
+      // 本地没有要推送的内容；若本轮拉取过远端改动则记为 pulled
+      this.lastSyncOutcome = (plan.pull.length || plan.localRemove.length) ? "pulled" : "none";
       this.dataState?.refreshSoon();
       return null;
     }
@@ -900,6 +958,7 @@ export default class LifeOSPlugin extends Plugin {
       this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
       await this.audit("sync", `推送 ${pushFiles.length} 个文件、删除 ${pushDeletes.length} 个`, result.commitSha, "GitHub API 返回 commit sha", true);
+      this.lastSyncOutcome = "pushed";
       this.dataState?.refreshSoon();
       return result.commitSha;
     } catch (e: any) {
@@ -1249,13 +1308,14 @@ export default class LifeOSPlugin extends Plugin {
     await this.persistQuadrants();
   }
 
-  /** 把当前归类写入同步文件；只读设备不写，内容没变不落盘 */
-  private async persistQuadrants(): Promise<void> {
-    if (this.isReadOnlyDevice()) return;
+  /** 把当前归类写入同步文件；只读设备不写，内容没变不落盘。返回文件是否真的被改写 */
+  private async persistQuadrants(): Promise<boolean> {
+    if (this.isReadOnlyDevice()) return false;
     try {
-      await this.quadrants.save(this.settings.taskQuadrants);
+      return await this.quadrants.save(this.settings.taskQuadrants);
     } catch (e) {
       console.error("[lifeos] 四象限归类写入失败", e);
+      return false;
     }
   }
 }

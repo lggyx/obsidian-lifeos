@@ -931,8 +931,8 @@ export default class LifeOSPlugin extends Plugin {
       const view = leaf.view as TimelineView;
       // 用户正在输入时跳过本轮刷新，避免抢焦点
       if (view.isUserEditing?.()) continue;
-      // 定时刷新要真正拉新数据，绕过 5 分钟缓存
-      void view.refresh({ force: true });
+      // 定时刷新不强制拉取 Google，避免每轮都写 ICS/快照；手动刷新按钮才用 force
+      void view.refresh();
     }
   }
 

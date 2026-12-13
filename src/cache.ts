@@ -177,22 +177,33 @@ export class GoogleCache {
   /** 桌面端：把未来一年日历与待办写入 vault 快照（移动端只读） */
   async writeMobileSnapshot(events: CalendarEvent[], taskLists: MobileTaskList[]): Promise<void> {
     if (!Platform.isDesktopApp) return;
+    const serializedEvents = events.map(serializeEvent);
+    const adapter = this.plugin.app.vault.adapter;
+    const p = normalizePath(MOBILE_SNAPSHOT_PATH);
+    // updatedAt 只在内容变化时更新，否则每次刷新都会重写快照、触发 Git 变更提示
+    let updatedAt = new Date().toISOString();
+    try {
+      if (await adapter.exists(p)) {
+        const old = JSON.parse(await adapter.read(p)) as MobileSnapshot;
+        if (old?.version === 1 &&
+            JSON.stringify(old.events) === JSON.stringify(serializedEvents) &&
+            JSON.stringify(old.taskLists) === JSON.stringify(taskLists)) {
+          if (this.snapshot?.updatedAt === old.updatedAt && old.updatedAt) {
+            return; // 内容未变，连内存快照都不用重建
+          }
+          updatedAt = old.updatedAt; // 保留原更新时间，避免内容未变但时间戳变了
+        }
+      }
+    } catch { /* 目录/文件不存在或读取失败，继续写入 */ }
     const snap: MobileSnapshot = {
       version: 1,
-      updatedAt: new Date().toISOString(),
-      events: events.map(serializeEvent),
+      updatedAt,
+      events: serializedEvents,
       taskLists,
     };
     const json = JSON.stringify(snap);
-    const adapter = this.plugin.app.vault.adapter;
-    const p = normalizePath(MOBILE_SNAPSHOT_PATH);
     try {
-      if (await adapter.exists(p)) {
-        const old = await adapter.read(p);
-        if (old === json) return; // 内容未变，避免同步抖动
-      } else {
-        await adapter.mkdir(".lifeos");
-      }
+      if (!(await adapter.exists(p))) await adapter.mkdir(".lifeos");
     } catch { /* 目录已存在或读取失败，继续写入 */ }
     await adapter.write(p, json);
     this.snapshot = snap;
@@ -281,7 +292,9 @@ export class GoogleCache {
       .then(async () => {
         try {
           const json = JSON.stringify(this.data);
-          await this.plugin.app.vault.adapter.write(this.path, json);
+          const adapter = this.plugin.app.vault.adapter;
+          if (await adapter.exists(this.path) && (await adapter.read(this.path)) === json) return;
+          await adapter.write(this.path, json);
         } catch (e) {
           console.error("[lifeos] 缓存写入失败", e);
         }

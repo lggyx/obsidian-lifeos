@@ -185,11 +185,16 @@ export class IcsStore {
 
   async save(events: IcsEvent[]): Promise<void> {
     const p = normalizePath(this.path);
+    const text = serializeIcs(events);
+    // 内容没变就不写盘，避免 ICS 每轮刷新都触发 Git 变更提示
+    try {
+      if (await this.adapter.exists(p) && (await this.adapter.read(p)) === text) return;
+    } catch { /* 读取失败则继续写入 */ }
     const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
     if (dir && !(await this.adapter.exists(dir))) {
       try { await this.adapter.mkdir(dir); } catch { /* 已存在 */ }
     }
-    await this.adapter.write(p, serializeIcs(events));
+    await this.adapter.write(p, text);
   }
 
   /** 按时间范围读取本地事件（读路径，毫秒级） */
@@ -216,7 +221,8 @@ export class IcsStore {
       map.set(ics.uid, ics);
     }
     for (const l of locals) map.set(l.uid, l);
-    await this.save([...map.values()]);
+    // 按 UID 稳定排序，避免 Google 返回顺序变化导致 ICS 文本抖动
+    await this.save([...map.values()].sort((a, b) => a.uid.localeCompare(b.uid)));
   }
 
   /** 本地新增日程（尚未回写 Google） */
@@ -349,10 +355,15 @@ export class TodoIcsStore {
 
   async save(todos: IcsTodo[]): Promise<void> {
     const p = normalizePath(this.path);
+    const text = serializeTodoIcs(todos);
+    // 内容没变就不写盘，避免任务文件每轮刷新都触发 Git 变更提示
+    try {
+      if (await this.adapter.exists(p) && (await this.adapter.read(p)) === text) return;
+    } catch { /* 读取失败则继续写入 */ }
     const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
     if (dir && !(await this.adapter.exists(dir))) {
       try { await this.adapter.mkdir(dir); } catch { /* 已存在 */ }
     }
-    await this.adapter.write(p, serializeTodoIcs(todos));
+    await this.adapter.write(p, text);
   }
 }

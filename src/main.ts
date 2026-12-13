@@ -19,6 +19,7 @@ import { GoogleCache } from "./cache";
 import { AiClient } from "./ai";
 import { IcsStore, TodoIcsStore } from "./ics";
 import { DataStateService } from "./data-state";
+import { QuadrantStore, sanitizeQuadrants, QUADRANTS_PATH, QuadrantMap } from "./quadrants";
 
 interface LifeOSSettings {
   // Google
@@ -90,6 +91,8 @@ export default class LifeOSPlugin extends Plugin {
   tracker!: ChangeTracker;
   planner!: SyncPlanner;
   dataState!: DataStateService;
+  /** 四象限归类（随仓库同步，桌面写、移动端只读） */
+  quadrants!: QuadrantStore;
   syncing = false;
 
   private refreshTimer: number | null = null;
@@ -102,6 +105,8 @@ export default class LifeOSPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.quadrants = new QuadrantStore(this.app.vault.adapter);
+    await this.loadQuadrants();
 
     this.cache = new GoogleCache(this);
     await this.cache.init();
@@ -114,12 +119,15 @@ export default class LifeOSPlugin extends Plugin {
       ".lifeos/google-cache.json",
       ".lifeos/calendar.ics",
       ".lifeos/tasks.ics",
+      QUADRANTS_PATH,
     ]);
     const onDataFile = (file: { path: string }) => {
       if (!dataFiles.has(file.path)) return;
-      void this.cache.reloadMobileSnapshot().then(() => {
-        if (this.isReadOnlyDevice()) this.refreshViews();
-      });
+      void this.loadQuadrants().then(() =>
+        this.cache.reloadMobileSnapshot().then(() => {
+          if (this.isReadOnlyDevice()) this.refreshViews();
+        }),
+      );
     };
     this.registerEvent(this.app.vault.on("create", onDataFile));
     this.registerEvent(this.app.vault.on("modify", onDataFile));
@@ -834,6 +842,10 @@ export default class LifeOSPlugin extends Plugin {
       const buf = await this.gh.getBlob(remoteSha);
       await this.writeVaultBinary(path, buf);
     }
+    // 归类文件有更新时立即重载，不必等重启
+    if (plan.pull.some((p) => p.path === QUADRANTS_PATH)) {
+      await this.loadQuadrants();
+    }
     // 只读设备拉取后立即重载 Google 快照
     if (this.isReadOnlyDevice()) {
       await this.cache.reloadMobileSnapshot();
@@ -1213,6 +1225,37 @@ export default class LifeOSPlugin extends Plugin {
 
   async saveSettings() {
     await this.saveData(this.settings);
+    await this.persistQuadrants();
     this.rebuildGH();
+  }
+
+  /**
+   * 归类以同步文件为准。data.json 里的映射只是同机缓存，
+   * 其中文件没有的条目视为迁移前的旧数据，由桌面端补写进文件。
+   */
+  async loadQuadrants(): Promise<void> {
+    const fromFile = await this.quadrants.load();
+    // 文件条目在前（保持文件顺序）
+    const merged: QuadrantMap = { ...fromFile };
+    if (!this.isReadOnlyDevice()) {
+      // 桌面端：本机设置里文件没有的条目视为迁移前的旧数据，补写进文件
+      const local = sanitizeQuadrants(this.settings.taskQuadrants);
+      for (const id of Object.keys(local)) {
+        if (!(id in merged)) merged[id] = local[id];
+      }
+    }
+    // 只读设备只认同步文件，忽略本机设置里残留的旧归类，避免两端分类不一致
+    this.settings.taskQuadrants = merged;
+    await this.persistQuadrants();
+  }
+
+  /** 把当前归类写入同步文件；只读设备不写，内容没变不落盘 */
+  private async persistQuadrants(): Promise<void> {
+    if (this.isReadOnlyDevice()) return;
+    try {
+      await this.quadrants.save(this.settings.taskQuadrants);
+    } catch (e) {
+      console.error("[lifeos] 四象限归类写入失败", e);
+    }
   }
 }

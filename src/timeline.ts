@@ -157,9 +157,10 @@ export class TimelineView extends ItemView {
   private async render() {
     const root = this.contentEl;
 
-    // 只读设备每次渲染前重载快照，兜住同步插件写文件不触发 vault 事件的情况
+    // 只读设备每次渲染前重载快照与四象限归类，兜住同步写入不触发 vault 事件的情况
     if (this.plugin.isReadOnlyDevice()) {
       await this.plugin.cache.ensureMobileSnapshot();
+      await this.plugin.loadQuadrants();
     }
 
     // 重绘前记住输入焦点与光标位置，重绘后恢复，避免同步/定时刷新打断输入

@@ -2241,3 +2241,23 @@
 /* 左/右栏的卡片按顺序撑满整行宽度 */
 .is-handheld.lifeos-timeline .lifeos-ov-left > .lifeos-section,
 .is-handheld.lifeos-timeline .lifeos-ov-right > .lifeos-section { width: 100%; }
+
+/* 手持日历：粒度说明、本周高亮 */
+.lifeos-hcal-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 2px 0 10px;
+  font-size: 0.82em;
+  color: var(--text-muted);
+}
+.lifeos-hcal-scope-note {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  font-variant-numeric: tabular-nums;
+}
+.lifeos-hcal-cell.is-in-week { background: var(--background-modifier-hover); }

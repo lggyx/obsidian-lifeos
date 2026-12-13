@@ -1485,8 +1485,8 @@ export class TimelineView extends ItemView {
     wrap.empty();
     wrap.createEl("h3", { text: range.label, cls: "lifeos-tl-heading" });
 
-    // 手持设备：月/周/年共用一套“小月历 + 当天日程列表”，不横向挤压
-    if (this.handheld) {
+    // 手持设备：日视图用完整当天列表；周/月/年用“小月历 + 点选日期看日程”，避免窄屏横向挤压
+    if (this.handheld && this.scale !== "day") {
       this.renderHandheldCalendar(wrap, range);
       return;
     }
@@ -1496,9 +1496,15 @@ export class TimelineView extends ItemView {
     else this.renderYearGrid(wrap, range);
   }
 
-  /** 手机上的月历视图：紧凑月历位于上方；下方只显示选中日期的日程，名称完整可读 */
+  /** 手机上的日历视图：紧凑月历 + 点选日期查看当天日程，名称完整可读 */
   private renderHandheldCalendar(wrap: HTMLElement, range: { start: Date; end: Date }): void {
-    const monthStart = new Date(range.start.getFullYear(), range.start.getMonth(), 1);
+    // 年视图的 range.start 是 1 月 1 日；手机月历仍跟随用户锚点月份，避免一直停在 1 月
+    const monthStart = new Date(this.anchor.getFullYear(), this.anchor.getMonth(), 1);
+    const scaleName: Record<string, string> = { day: "日", week: "周", month: "月", year: "年" };
+    const scope = wrap.createDiv({ cls: "lifeos-hcal-scope" });
+    scope.createSpan({
+      text: `${scaleName[this.scale] ?? "月"}视图 · 点日期查看当天日程`,
+    });
     const today = new Date();
     // 选中日期：默认今天（若不在当前月则取当月 1 号），跨月导航后回落到当月 1 号
     const selected = this.timeSelectedDay && this.timeSelectedDay.getMonth() === monthStart.getMonth()
@@ -1509,6 +1515,21 @@ export class TimelineView extends ItemView {
     const selectedStart = new Date(selected); selectedStart.setHours(0, 0, 0, 0);
     const selectedEnd = new Date(selectedStart); selectedEnd.setDate(selectedEnd.getDate() + 1);
 
+    // 周视图：标出本周范围；年视图：给出全年日程密度摘要
+    const ws = new Date(this.anchor); ws.setDate(ws.getDate() - ((ws.getDay() + 6) % 7)); ws.setHours(0, 0, 0, 0);
+    const we = new Date(ws); we.setDate(we.getDate() + 7);
+    if (this.scale === "week") {
+      scope.createSpan({
+        cls: "lifeos-hcal-scope-note",
+        text: `本周 ${ws.getMonth() + 1}/${ws.getDate()}–${we.getMonth() + 1}/${we.getDate() - 1}`,
+      });
+    } else if (this.scale === "year") {
+      const yStart = new Date(this.anchor.getFullYear(), 0, 1);
+      const yEnd = new Date(this.anchor.getFullYear() + 1, 0, 1);
+      const yearly = this.events.filter((e) => eventOverlapsRange(e, yStart, yEnd)).length;
+      scope.createSpan({ cls: "lifeos-hcal-scope-note", text: `全年 ${yearly} 项日程` });
+    }
+
     const grid = wrap.createDiv({ cls: "lifeos-hcal-grid" });
     for (const n of ["一", "二", "三", "四", "五", "六", "日"]) grid.createDiv({ cls: "lifeos-hcal-head", text: n });
     const offset = (monthStart.getDay() + 6) % 7;
@@ -1518,6 +1539,7 @@ export class TimelineView extends ItemView {
       const date = new Date(monthStart.getFullYear(), monthStart.getMonth(), d);
       const cell = grid.createDiv({ cls: "lifeos-hcal-cell" });
       if (date.toDateString() === today.toDateString()) cell.addClass("is-today");
+      if (this.scale === "week" && date >= ws && date < we) cell.addClass("is-in-week");
       if (date.toDateString() === selected.toDateString()) cell.addClass("is-selected");
       cell.createSpan({ cls: "lifeos-hcal-day", text: String(d) });
       const ds = new Date(date); ds.setHours(0, 0, 0, 0);

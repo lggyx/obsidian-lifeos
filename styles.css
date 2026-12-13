@@ -2104,14 +2104,12 @@
    以插件自己标记的 .is-handheld 为准，不强依赖 Platform 静态值；
    桌面窗口即使被缩小到手机宽度也不会套用这些规则。 */
 .is-handheld {
-  /* Obsidian 手机版给 view-content 加了 --view-top-spacing 的 margin，
-     这里用等量负边距把内容上移，再把空间放回 padding，避免顶部空白和滚动时从缝隙透出。 */
-  margin-top: calc(-1 * var(--view-top-spacing, 0px)) !important;
-  padding-top: var(--view-top-spacing, 0px) !important;
+  /* 保留 Obsidian 手机版给 view-content 的顶部间距（标题栏占位），不要抵消：
+     之前用负 margin 抵消后内容贴死在屏幕顶部。这里只处理窄屏左右与底部。 */
   padding-left: 12px !important;
   padding-right: 12px !important;
-  /* 底部悬浮工具栏（返回/前进/搜索/新建/标签页/菜单）会盖住内容 */
-  padding-bottom: calc(var(--mobile-toolbar-height, 52px) + 24px) !important;
+  /* 底部悬浮工具栏约 52px；留一点点空隙即可，不要 76px 那么空 */
+  padding-bottom: calc(var(--mobile-toolbar-height, 52px) + 8px) !important;
 }
 .is-handheld .lifeos-tl-topbar {
   display: grid !important;

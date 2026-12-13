@@ -1,3 +1,9 @@
+// 移动端 Obsidian 没有 Node 的 Buffer 全局；注入 polyfill 让同步引擎的字节处理可用
+import { Buffer as BufferPolyfill } from "buffer/";
+if (typeof (globalThis as any).Buffer === "undefined") {
+  (globalThis as any).Buffer = BufferPolyfill;
+}
+
 import { Plugin, Notice, Modal, Setting, Platform } from "obsidian";
 import { LifeOSView, VIEW_TYPE_LIFEOS } from "./view";
 import { TimelineView, VIEW_TYPE_TIMELINE } from "./timeline";

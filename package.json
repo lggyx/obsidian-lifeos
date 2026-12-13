@@ -1,6 +1,6 @@
 {
   "name": "obsidian-lifeos",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -20,6 +20,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "buffer": "^6.0.3",
     "node-diff3": "^4.0.0"
   }
 }

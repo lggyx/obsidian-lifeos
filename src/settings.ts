@@ -557,16 +557,33 @@ export class LifeOSSettingTab extends PluginSettingTab {
   }
 
   private renderDanger(container: HTMLElement) {
-    const section = this.section(container, "danger", "危险操作", "不可逆的远端写操作");
+    const section = this.section(container, "danger", "危险操作", "覆盖与冲突处理");
     section.addClass("lifeos-section-danger");
 
     container.createEl("p", {
       cls: "lifeos-danger-desc",
-      text: "强制覆盖会用本地全部文件替换远端分支内容。覆盖前会把远端原内容备份到固定分支 lifeos-backup/<设备>（已有备份则覆盖备份）。自动同步永远不会触发此操作。",
+      text: "两个方向的强制覆盖都会先备份：以本地覆盖远端会把远端原内容存到分支 lifeos-backup/<设备>；以远端覆盖本地会把本地差异文件存到 .lifeos/backups/<时间戳>/。自动同步永远不会触发这些操作。",
     });
 
     new Setting(section)
+      .setName("强制以远端覆盖本地")
+      .setDesc("本地冲突太多时用远端内容重建本地。会清掉冲突、以远端为新的同步基准。移动端推荐。")
+      .addButton((btn) =>
+        btn
+          .setButtonText("覆盖本地…")
+          .setWarning()
+          .onClick(async () => {
+            try {
+              await this.plugin.forceOverwriteLocalFromRemote();
+            } catch (e: any) {
+              new Notice(`覆盖本地失败：${e.message}`);
+            }
+          }),
+      );
+
+    new Setting(section)
       .setName("强制以本地覆盖远端")
+      .setDesc("用本地全部文件替换远端分支内容，远端原内容备份到固定分支。")
       .addButton((btn) =>
         btn
           .setButtonText("强制覆盖…")

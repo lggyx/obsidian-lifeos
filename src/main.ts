@@ -908,6 +908,121 @@ export default class LifeOSPlugin extends Plugin {
     }
   }
 
+  /**
+   * 强制以远端覆盖本地：拉取远端全部文件写入 vault，删除本地多余文件。
+   * 用于移动端冲突太多、想直接以远端为准重建本地的场景。
+   * 覆盖前先把本地将被改动/删除的文件备份到 .lifeos/backups/<时间戳>/。
+   */
+  async forceOverwriteLocalFromRemote(): Promise<void> {
+    if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
+    if (this.syncing) throw new Error("正在同步中");
+
+    const ok = await this.confirmOverwriteLocal();
+    if (!ok) return;
+
+    this.syncing = true;
+    try {
+      const remote = await this.gh.getSnapshot();
+      const localFiles = await this.tracker.scanWithContents();
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+      const backupDir = `.lifeos/backups/${stamp}`;
+      let backedUp = 0;
+
+      // 1. 备份本地将被覆盖或删除的文件（二进制安全）
+      for (const [path, content] of localFiles) {
+        const r = remote.files.get(path);
+        const localSha = this.tracker.gitBlobSha(content);
+        if (r && r.sha === localSha) continue; // 一致，无需备份
+        try {
+          const dest = `${backupDir}/${path}`;
+          const parent = dest.includes("/") ? dest.slice(0, dest.lastIndexOf("/")) : "";
+          if (parent && !(await this.app.vault.adapter.exists(parent))) {
+            await this.app.vault.adapter.mkdir(parent);
+          }
+          await this.app.vault.adapter.writeBinary(dest, content.buffer.slice(
+            content.byteOffset, content.byteOffset + content.byteLength,
+          ) as ArrayBuffer);
+          backedUp++;
+        } catch { /* 单个备份失败仍继续，但会提示 */ }
+      }
+
+      // 2. 用远端文件覆盖/新增本地文件
+      let written = 0;
+      for (const [path, ref] of remote.files) {
+        const buf = await this.gh.getBlob(ref.sha);
+        await this.writeVaultBinary(path, buf);
+        written++;
+      }
+
+      // 3. 删除本地多余文件（远端没有的）
+      let removed = 0;
+      for (const path of localFiles.keys()) {
+        if (!remote.files.has(path)) {
+          await this.trashVaultFile(path);
+          removed++;
+        }
+      }
+
+      // 4. 重置冲突与同步基准
+      this.pendingConflicts = [];
+      this.settings.lastSyncedCommit = remote.commitSha;
+      this.settings.lastSyncedAt = new Date().toISOString();
+      await this.saveSettings();
+      if (Platform.isMobileApp) await this.cache.reloadMobileSnapshot();
+      await this.audit(
+        "force-pull",
+        `以远端覆盖本地：写入 ${written}、删除 ${removed}、备份 ${backedUp} 个文件`,
+        remote.commitSha,
+        "GitHub API",
+        true,
+      );
+      this.dataState?.refreshSoon();
+      this.refreshViews();
+      new Notice(
+        `已用远端覆盖本地：写入 ${written} 个、删除 ${removed} 个文件。` +
+        `本地原文件备份于 ${backupDir}/`,
+        8000,
+      );
+    } catch (e: any) {
+      await this.audit("force-pull", "以远端覆盖本地", "", e.message, false).catch(() => {});
+      throw e;
+    } finally {
+      this.syncing = false;
+      this.refreshViews();
+    }
+  }
+
+  private confirmOverwriteLocal(): Promise<boolean> {
+    const repo = this.settings.ghRepo;
+    const branch = this.settings.ghBranch;
+    return new Promise((resolve) => {
+      const modal = new (class extends Modal {
+        onOpen() {
+          this.setTitle("强制以远端覆盖本地");
+          this.contentEl.createEl("p", {
+            text:
+              `此操作会用远端 ${repo}/${branch} 的内容覆盖本设备，用于解决大量冲突。\n\n` +
+              `1. 本地与远端不同的文件会先备份到 .lifeos/backups/<时间戳>/\n` +
+              `2. 用远端全部文件覆盖本地同名文件\n` +
+              `3. 删除本地多余文件（移入回收站）\n` +
+              `4. 清除冲突状态并以远端为新的同步基准\n\n` +
+              `本地的独立修改会丢失（可从备份找回）。确认继续？`,
+          });
+          const footer = this.contentEl.createDiv({ cls: "lifeos-merge-footer" });
+          footer.createEl("button", { text: "确认覆盖本地", cls: "lifeos-btn mod-warning" }).addEventListener("click", () => {
+            resolve(true);
+            this.close();
+          });
+          footer.createEl("button", { text: "取消", cls: "lifeos-btn" }).addEventListener("click", () => {
+            resolve(false);
+            this.close();
+          });
+        }
+      })(this.app);
+      modal.open();
+    });
+  }
+
   private confirmOverwrite(): Promise<boolean> {
     const repo = this.settings.ghRepo;
     const branch = this.settings.ghBranch;

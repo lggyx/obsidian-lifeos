@@ -144,7 +144,7 @@ export default class LifeOSPlugin extends Plugin {
       branch: this.settings.ghBranch,
     });
 
-    this.tracker = new ChangeTracker(this.app.vault.adapter);
+    this.tracker = new ChangeTracker(this.app.vault.adapter, [], this.app.vault.configDir || ".obsidian");
     await this.tracker.loadGitignore();
     this.planner = new SyncPlanner(this.gh, this.tracker);
     this.dataState = new DataStateService(this);
@@ -923,6 +923,10 @@ export default class LifeOSPlugin extends Plugin {
     this.syncing = true;
     try {
       const remote = await this.gh.getSnapshot();
+      // 只处理同步范围内的文件，避免把远端残留的 .obsidian 插件/配置文件写回本地
+      for (const path of [...remote.files.keys()]) {
+        if (this.tracker.isPathIgnored(path)) remote.files.delete(path);
+      }
       const localFiles = await this.tracker.scanWithContents();
       const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
       const backupDir = `.lifeos/backups/${stamp}`;
@@ -1001,11 +1005,12 @@ export default class LifeOSPlugin extends Plugin {
           this.setTitle("强制以远端覆盖本地");
           this.contentEl.createEl("p", {
             text:
-              `此操作会用远端 ${repo}/${branch} 的内容覆盖本设备，用于解决大量冲突。\n\n` +
-              `1. 本地与远端不同的文件会先备份到 .lifeos/backups/<时间戳>/\n` +
-              `2. 用远端全部文件覆盖本地同名文件\n` +
-              `3. 删除本地多余文件（移入回收站）\n` +
-              `4. 清除冲突状态并以远端为新的同步基准\n\n` +
+              `此操作会用远端 ${repo}/${branch} 的内容重建本设备的笔记与数据，用于彻底解决大量冲突。\n\n` +
+              `1. 只处理同步范围内的文件（笔记目录、.lifeos 下的 ICS/缓存），不会动插件目录或你的配置\n` +
+              `2. 本地与远端不同的文件会先备份到 .lifeos/backups/<时间戳>/\n` +
+              `3. 用远端内容覆盖本地同名文件\n` +
+              `4. 删除本地多余的数据文件（移入回收站）\n` +
+              `5. 清除冲突状态并以远端为新的同步基准\n\n` +
               `本地的独立修改会丢失（可从备份找回）。确认继续？`,
           });
           const footer = this.contentEl.createDiv({ cls: "lifeos-merge-footer" });

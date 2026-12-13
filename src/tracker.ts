@@ -7,18 +7,15 @@ import type { DataAdapter } from "obsidian";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
+/** 与具体配置目录名无关的内置忽略项（配置目录由构造参数单独处理） */
 const DEFAULT_IGNORES = [
   ".git/",
-  ".obsidian/workspace.json",
-  ".obsidian/workspace-mobile.json",
-  ".obsidian/cache/",
   ".trash/",
   "node_modules/",
   "07-收集箱/",
-  // 敏感文件：token / 密钥 / 同步快照 永不同步
-  ".obsidian/plugins/lifeos/snapshot.json",
-  // 日历/待办本地缓存：个人数据，只在本机使用
-  ".obsidian/plugins/lifeos/cache.json",
+  // 顶层噪音文件：vault 根可能混入 Obsidian 应用自身的清单
+  "package.json",
+  "package-lock.json",
   // 审计日志：本地记录，不同步（避免每次同步写日志又触发下次同步）
   "AUDIT-LOG.jsonl",
   // 数据备份：本地保留，不进入 GitHub
@@ -70,7 +67,16 @@ export class ChangeTracker {
   constructor(
     private adapter: DataAdapter,
     private extraIgnorePatterns: string[] = [],
+    /** 配置目录名（默认 .obsidian，用户可在 Obsidian 中改名），整目录不参与同步 */
+    private configDir = ".obsidian",
   ) {}
+
+  /** 完整忽略规则：内置 + 配置目录 + 用户 .gitignore */
+  private getIgnores(): string[] {
+    const base = [...DEFAULT_IGNORES, ...this.extraIgnorePatterns];
+    if (this.configDir) base.push(this.configDir.replace(/\/+$/, "") + "/");
+    return base;
+  }
 
   /** 加载 vault 根目录 .gitignore（简化解析：精确路径、目录前缀、*.ext 等） */
   async loadGitignore(): Promise<void> {
@@ -97,7 +103,7 @@ export class ChangeTracker {
   /** 扫描全部未忽略文件并读取内容（供同步引擎做三方合并） */
   async scanWithContents(): Promise<Map<string, Buffer>> {
     const result = new Map<string, Buffer>();
-    const ignores = [...DEFAULT_IGNORES, ...this.extraIgnorePatterns];
+    const ignores = this.getIgnores();
 
     const walk = async (dir: string) => {
       let listed;
@@ -144,6 +150,11 @@ export class ChangeTracker {
     all.set(headerBytes, 0);
     all.set(buf, headerBytes.length);
     return sha1Hex(all);
+  }
+
+  /** 供同步引擎判断某路径是否属于同步范围（本地/远端/base 用同一规则） */
+  isPathIgnored(rel: string): boolean {
+    return this.isIgnored(rel, this.getIgnores());
   }
 
   private isIgnored(rel: string, patterns: string[]): boolean {

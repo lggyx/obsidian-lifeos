@@ -65,6 +65,17 @@ export class SyncPlanner {
     const localFiles = await this.tracker.scanWithContents();
     const hasBase = baseFiles !== null;
 
+    // 远端与 base 里也可能残留被忽略路径（如旧版本推送过的 .obsidian/ 插件文件）。
+    // 用同一套忽略规则过滤，避免"远端有、本地忽略"被误判成待拉取或冲突。
+    for (const path of [...remote.files.keys()]) {
+      if (this.tracker.isPathIgnored(path)) remote.files.delete(path);
+    }
+    if (baseFiles) {
+      for (const path of [...baseFiles.keys()]) {
+        if (this.tracker.isPathIgnored(path)) baseFiles.delete(path);
+      }
+    }
+
     const upload: SyncPlan["upload"] = [];
     const pull: SyncPlan["pull"] = [];
     const localRemove: string[] = [];
@@ -119,7 +130,12 @@ export class SyncPlanner {
 
       // ---- 远端存在 ----
       if (localDeleted) {
-        if (!baseExisted) continue; // 本地删除了一个双方都没有的文件（可能本地已清），跳过
+        if (!baseExisted) {
+          // 远端有、本地没有、基准也没有：远端独有文件 → 拉取到本地。
+          // （新设备首次同步、或远端新增文件都属于这种情况）
+          pull.push({ path, remoteSha: remoteRef!.sha });
+          continue;
+        }
         if (baseSha !== remoteSha) {
           // 本地删了、远端改了：冲突
           conflicts.push({

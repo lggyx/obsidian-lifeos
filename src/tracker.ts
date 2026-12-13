@@ -158,8 +158,9 @@ export class ChangeTracker {
   }
 
   private isIgnored(rel: string, patterns: string[]): boolean {
-    // 硬编码：插件 data.json 一律不同步（含 token/secret）
-    if (/^\.obsidian\/plugins\/[^/]+\/data\.json$/.test(rel)) return true;
+    // 硬编码：任意插件的 data.json 一律不同步（含 token/secret）
+    const cfg = (this.configDir || ".obsidian").replace(/\/+$/, "");
+    if (new RegExp(`^${cfg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/plugins/[^/]+/data\\.json$`).test(rel)) return true;
 
     for (const p of patterns) {
       if (p.endsWith("/")) {

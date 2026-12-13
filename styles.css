@@ -328,6 +328,17 @@
   font-size: 0.85em;
   margin: 0;
 }
+.lifeos-settings-version {
+  display: inline-block;
+  margin: 6px 0 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-accent, var(--interactive-accent));
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+}
 .lifeos-settings-header-links {
   display: flex;
   gap: 12px;

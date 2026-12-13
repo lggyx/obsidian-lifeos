@@ -38,7 +38,15 @@ export class LifeOSSettingTab extends PluginSettingTab {
       cls: "lifeos-settings-subtitle",
       text: "个人操作系统 · 日程、待办与笔记同步",
     });
+    const version = this.plugin.manifest.version;
+    left.createEl("p", {
+      cls: "lifeos-settings-version",
+      text: `当前版本：v${version}`,
+    });
     const links = header.createDiv({ cls: "lifeos-settings-header-links" });
+    const releaseLink = links.createEl("a", { href: "https://github.com/lggyx/obsidian-lifeos/releases", cls: "lifeos-doc-link" });
+    releaseLink.createSpan({ text: "查看更新" });
+    setIcon(releaseLink.createSpan(), "external-link");
     const docLink = links.createEl("a", { href: `${DOCS_BASE}/google-setup.md`, cls: "lifeos-doc-link" });
     docLink.createSpan({ text: "配置教程" });
     setIcon(docLink.createSpan(), "external-link");

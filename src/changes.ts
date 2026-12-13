@@ -57,6 +57,10 @@ export async function computeFileChanges(
     ...remote.files.keys(),
     ...(baseFiles?.keys() ?? []),
   ]);
+  // 与同步引擎一致：被忽略的路径（如远端残留的配置目录文件）不参与比较
+  for (const path of allPaths) {
+    if (tracker.isPathIgnored(path)) allPaths.delete(path);
+  }
 
   for (const path of allPaths) {
     const local = localFiles.get(path) ?? null;

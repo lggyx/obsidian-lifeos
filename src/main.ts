@@ -118,7 +118,7 @@ export default class LifeOSPlugin extends Plugin {
     const onDataFile = (file: { path: string }) => {
       if (!dataFiles.has(file.path)) return;
       void this.cache.reloadMobileSnapshot().then(() => {
-        if (Platform.isMobileApp) this.refreshViews();
+        if (this.isReadOnlyDevice()) this.refreshViews();
       });
     };
     this.registerEvent(this.app.vault.on("create", onDataFile));
@@ -175,7 +175,12 @@ export default class LifeOSPlugin extends Plugin {
     this.addCommand({
       id: "sync-push-only",
       name: "同步：只推送本地到 GitHub",
-      callback: () => this.doSync("push-only"),
+      callback: () => {
+        if (this.isReadOnlyDevice()) {
+          new Notice("移动端为只读模式，不能推送；已改为拉取远端");
+        }
+        return this.doSync("push-only");
+      },
     });
     this.addCommand({
       id: "sync-pull-only",
@@ -187,9 +192,9 @@ export default class LifeOSPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.migrateLegacyView();
-      // 移动端先把快照加载完再打开面板，否则首屏判定为无数据；
+      // 只读设备（移动端）先把快照加载完再打开面板，否则首屏判定为无数据；
       // 本地没有时直接从 GitHub 拉取缓存（不依赖外部同步工具拉隐藏目录）
-      if (Platform.isMobileApp) {
+      if (this.isReadOnlyDevice()) {
         void (async () => {
           await this.cache.ensureMobileSnapshot();
           if (!this.cache.hasMobileData()) {
@@ -197,6 +202,10 @@ export default class LifeOSPlugin extends Plugin {
           }
           this.activateTimelineOnce();
           this.refreshViews();
+          // 移动端启动后自动拉取一次远端，获取最新笔记与数据
+          if (this.settings.ghToken) {
+            void this.doSync().catch((e) => console.error("[lifeos] 移动端启动拉取失败", e));
+          }
         })();
       } else {
         this.activateTimelineOnce();
@@ -303,6 +312,17 @@ export default class LifeOSPlugin extends Plugin {
     workspace.revealLeaf(leaf);
   }
 
+  /**
+   * 是否为只读设备（移动端）：只从远端拉取，不接受任何写操作。
+   * 同时看 Platform.isMobileApp 与 app.isMobile，后者在桌面模拟移动端时也为 true，
+   * 保证逻辑可被验证；真机上两者一致。
+   */
+  isReadOnlyDevice(): boolean {
+    // App.isMobile 在官方文档中有说明，但 obsidian 的类型声明里没有，这里显式收窄
+    const appMobile = Boolean((this.app as unknown as { isMobile?: boolean }).isMobile);
+    return Platform.isMobileApp || appMobile;
+  }
+
   /** 是否有可用的 Google 数据：桌面授权，或本地存在同步过来的缓存快照 */
   hasGoogleData(): boolean {
     // 不依赖 Platform 静态值：只要内存里有快照数据就算可用，
@@ -355,13 +375,17 @@ export default class LifeOSPlugin extends Plugin {
 
   getPendingMutationCount(): number { return this.pendingMutations.length; }
 
-  /** 记录一次任务修改：桌面直接执行并写快照；移动端入队，等桌面同步后应用 */
+  /** 记录一次任务修改：桌面直接执行并写快照；移动端只读，不接受修改 */
   async queueTaskMutation(
     op: "update" | "complete",
     listId: string,
     taskId: string,
     patch?: { title?: string; notes?: string | null; due?: string | null },
   ): Promise<void> {
+    if (this.isReadOnlyDevice()) {
+      new Notice("移动端为只读模式，修改请在桌面端进行");
+      return;
+    }
     if (this.canWriteGoogle()) {
       let wrote = false;
       try {
@@ -388,10 +412,14 @@ export default class LifeOSPlugin extends Plugin {
     new Notice("改动已记录，桌面端同步后将回写 Google");
   }
 
-  /** 新建日程：先写本地 ICS，桌面直接回写 Google，移动端入队 */
+  /** 新建日程：桌面直写 Google；移动端只读，不接受写操作 */
   async createCalendarEvent(data: {
     title: string; start: string; end?: string; allDay?: boolean; description?: string; location?: string;
   }): Promise<string> {
+    if (this.isReadOnlyDevice()) {
+      new Notice("移动端为只读模式，创建日程请在桌面端进行");
+      return "";
+    }
     const icsEvent = await this.ics.addLocal(data);
     if (this.canWriteCalendar()) {
       try {
@@ -416,11 +444,15 @@ export default class LifeOSPlugin extends Plugin {
     return icsEvent.uid;
   }
 
-  /** 新建任务：桌面直写 Google，移动端入队等桌面回写 */
+  /** 新建任务：桌面直写 Google；移动端只读，不接受写操作 */
   async queueTaskCreate(
     listId: string,
     data: { title: string; notes?: string; due?: string | null; quadrant?: string },
   ): Promise<void> {
+    if (this.isReadOnlyDevice()) {
+      new Notice("移动端为只读模式，新建待办请在桌面端进行");
+      return;
+    }
     if (this.canWriteGoogle()) {
       let createdId = "";
       try {
@@ -598,6 +630,11 @@ export default class LifeOSPlugin extends Plugin {
     if (this.syncing) throw new Error("正在同步中，请稍候");
     if (!this.settings.ghToken) throw new Error("未配置 GitHub token");
 
+    // 只读设备（移动端）：始终只拉取，永不推送；有差异一律以远端为准，不弹冲突窗口
+    if (this.isReadOnlyDevice()) {
+      return this.pullOnlyForMobile();
+    }
+
     // 上轮冲突尚未解决：只重开合并窗口，不重算计划
     if (this.pendingConflicts.length) {
       this.openMergeModal();
@@ -656,10 +693,67 @@ export default class LifeOSPlugin extends Plugin {
     }
   }
 
-  /** 按 commit 查询单个路径的远端 blob sha（pull-only 冲突解析用） */
-  private async remoteShaFor(path: string, commitSha: string): Promise<string> {
-    const snap = await this.gh.getSnapshot(commitSha);
-    return snap.files.get(path)?.sha ?? "";
+  /**
+   * 移动端只读同步：只从远端拉取，永不推送。
+   * 有差异一律以远端为准（冲突静默采用远端），不弹冲突窗口。
+   * 这样移动端本地的任何改动都不会流向远端，从根本上消除跨设备冲突。
+   */
+  private async pullOnlyForMobile(): Promise<string | null> {
+    if (this.syncing) throw new Error("正在同步中，请稍候");
+    this.syncing = true;
+    try {
+      const plan = await this.planner.plan(this.settings.lastSyncedCommit || null, "pull-only");
+      // 只保留拉取与“远端已删除→本地移除”；本地改动与本地删除都不流向远端
+      plan.upload = [];
+      plan.remoteRemove = [];
+      this.pendingConflicts = [];
+
+      if (plan.conflicts.length) {
+        // 冲突一律以远端为准。远端 sha 从同一份快照取，避免逐个冲突重复请求。
+        const remote = await this.gh.getSnapshot(plan.remoteHead);
+        const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+        let backedUp = 0;
+        for (const c of plan.conflicts) {
+          // 本地那份先备份：只读设备上也可能有人在 Obsidian 里直接改过笔记
+          if (c.localContent !== null) {
+            try {
+              const buf = await this.tracker.readLocal(c.path);
+              await this.backupLocalFile(buf, `${stamp}/${c.path}`);
+              backedUp++;
+            } catch { /* 备份失败不阻断拉取 */ }
+          }
+          const ref = remote.files.get(c.path);
+          if (!ref) {
+            plan.localRemove.push(c.path);
+          } else {
+            plan.pull.push({ path: c.path, remoteSha: ref.sha });
+          }
+        }
+        plan.conflicts = [];
+        if (backedUp) {
+          new Notice(`已以远端为准更新 ${backedUp} 个本地有改动的文件，原内容备份在 .lifeos/backups/${stamp}/`, 8000);
+        }
+      }
+      return await this.pushPlan(plan, true);
+    } finally {
+      this.syncing = false;
+      this.refreshViews();
+    }
+  }
+
+  /** 把本地文件字节备份到 .lifeos/backups/ 下的指定相对路径（目录不存在则逐级创建） */
+  private async backupLocalFile(data: Buffer, relUnderBackups: string): Promise<void> {
+    const adapter = this.app.vault.adapter;
+    const dest = `.lifeos/backups/${relUnderBackups}`;
+    const parent = dest.includes("/") ? dest.slice(0, dest.lastIndexOf("/")) : "";
+    let cur = "";
+    for (const seg of parent.split("/").filter(Boolean)) {
+      cur = cur ? `${cur}/${seg}` : seg;
+      if (!(await adapter.exists(cur))) {
+        try { await adapter.mkdir(cur); } catch { /* 已存在 */ }
+      }
+    }
+    await adapter.writeBinary(dest, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
   }
 
   /** 合并窗口回调：用户处理完冲突后，按原同步模式应用决策并继续 */
@@ -740,8 +834,8 @@ export default class LifeOSPlugin extends Plugin {
       const buf = await this.gh.getBlob(remoteSha);
       await this.writeVaultBinary(path, buf);
     }
-    // 移动端拉取后立即重载 Google 快照
-    if (Platform.isMobileApp) {
+    // 只读设备拉取后立即重载 Google 快照
+    if (this.isReadOnlyDevice()) {
       await this.cache.reloadMobileSnapshot();
     }
 
@@ -972,7 +1066,7 @@ export default class LifeOSPlugin extends Plugin {
       this.settings.lastSyncedCommit = remote.commitSha;
       this.settings.lastSyncedAt = new Date().toISOString();
       await this.saveSettings();
-      if (Platform.isMobileApp) await this.cache.reloadMobileSnapshot();
+      if (this.isReadOnlyDevice()) await this.cache.reloadMobileSnapshot();
       await this.audit(
         "force-pull",
         `以远端覆盖本地：写入 ${written}、删除 ${removed}、备份 ${backedUp} 个文件`,

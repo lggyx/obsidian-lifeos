@@ -157,8 +157,8 @@ export class TimelineView extends ItemView {
   private async render() {
     const root = this.contentEl;
 
-    // 移动端每次渲染前重载快照，兜住同步插件写文件不触发 vault 事件的情况
-    if (Platform.isMobileApp) {
+    // 只读设备每次渲染前重载快照，兜住同步插件写文件不触发 vault 事件的情况
+    if (this.plugin.isReadOnlyDevice()) {
       await this.plugin.cache.ensureMobileSnapshot();
     }
 
@@ -373,6 +373,11 @@ export class TimelineView extends ItemView {
   private renderAiQuickCard(sec: HTMLElement) {
     if (!this.plugin.ai.isConfigured()) {
       sec.createEl("div", { cls: "lifeos-placeholder", text: "未配置 AI 接口，请到设置页填写接口地址、API Key 和模型" });
+      return;
+    }
+    if (this.plugin.isReadOnlyDevice()) {
+      // 只读设备不能写入，直接不渲染录入框，避免打完话才被拒
+      sec.createEl("div", { cls: "lifeos-placeholder", text: "移动端为只读模式，AI 录入请在桌面端进行" });
       return;
     }
     const lastAssistant = [...this.aiMessages].reverse().find((m) => m.role === "assistant");
@@ -708,17 +713,23 @@ export class TimelineView extends ItemView {
       }
       const local = await this.plugin.tracker.scanWithContents();
       const remoteSnap = await this.plugin.gh.getSnapshot();
+      const readOnly = this.plugin.isReadOnlyDevice();
       let changed = 0;
-      const paths = new Set<string>([...local.keys(), ...remoteSnap.files.keys()]);
+      // 只统计同步范围内的路径（远端可能残留已被忽略的旧文件）
+      const paths = new Set<string>();
+      for (const p of local.keys()) if (!this.plugin.tracker.isPathIgnored(p)) paths.add(p);
+      for (const p of remoteSnap.files.keys()) if (!this.plugin.tracker.isPathIgnored(p)) paths.add(p);
       for (const p of paths) {
         const l = local.get(p);
         const r = remoteSnap.files.get(p);
         const lSha = l ? this.plugin.tracker.gitBlobSha(l) : null;
-        if (lSha !== (r?.sha ?? null)) changed++;
+        // 只读设备永远不会推送：只把“远端有、本地落后”的文件算作待拉取
+        const differs = readOnly ? (!!r && lSha !== r.sha) : lSha !== (r?.sha ?? null);
+        if (differs) changed++;
       }
       statEl.setText(String(changed));
       const foot = statEl.parentElement?.querySelector(".lifeos-stat-foot");
-      if (foot) foot.setText(changed ? `${changed} 个文件差异` : "已同步");
+      if (foot) foot.setText(changed ? `${changed} 个文件${readOnly ? "待拉取" : "差异"}` : "已同步");
       container.empty();
       const head = container.createDiv({ cls: "lifeos-repo-head" });
       head.createEl("span", { cls: "lifeos-repo-name", text: `${this.plugin.settings.ghOwner}/${this.plugin.settings.ghRepo}` });
@@ -735,10 +746,15 @@ export class TimelineView extends ItemView {
         btn.disabled = this.plugin.syncing;
         btn.addEventListener("click", () => void this.runSyncButton(btn, mode, text));
       };
-      mk("双向同步", "two-way");
-      mk("只推送", "push-only");
-      mk("只拉取", "pull-only");
-      if (this.plugin.pendingConflicts.length) {
+      if (readOnly) {
+        // 只读设备只会拉取，不展示推送类按钮
+        mk("拉取远端", "pull-only");
+      } else {
+        mk("双向同步", "two-way");
+        mk("只推送", "push-only");
+        mk("只拉取", "pull-only");
+      }
+      if (!readOnly && this.plugin.pendingConflicts.length) {
         const resolve = actions.createEl("button", {
           text: `解决冲突（${this.plugin.pendingConflicts.length}）`,
           cls: "lifeos-btn mod-warning",
@@ -1812,6 +1828,12 @@ export class TimelineView extends ItemView {
 
   private async executeAiActions(): Promise<void> {
     if (this.aiBusy || !this.aiPending.length) return;
+    if (this.plugin.isReadOnlyDevice()) {
+      this.aiPending = [];
+      new Notice("移动端为只读模式，AI 写入请在桌面端进行");
+      void this.render();
+      return;
+    }
     this.aiBusy = true;
     let ok = 0;
     const failures: string[] = [];

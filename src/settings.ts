@@ -283,7 +283,21 @@ export class LifeOSSettingTab extends PluginSettingTab {
   }
 
   private renderGithub(container: HTMLElement) {
-    const section = this.section(container, "github", "GitHub 同步", "笔记与配置的双向同步");
+    const section = this.section(container, "github", "GitHub 同步", "笔记与数据同步");
+
+    if (this.plugin.isReadOnlyDevice()) {
+      section.createEl("p", {
+        cls: "lifeos-placeholder",
+        text: "移动端为只读模式：只从 GitHub 拉取最新数据，不会推送本地改动。完成任务、新建日程/待办、AI 录入请回到桌面端操作，桌面同步后这里拉取即可看到。在手机上直接编辑笔记同样不会同步，且与电脑版本冲突时以电脑版本为准（原内容会备份到 .lifeos/backups/）。",
+      });
+      const stranded = this.plugin.getPendingMutationCount();
+      if (stranded > 0) {
+        section.createEl("p", {
+          cls: "lifeos-placeholder",
+          text: `注意：这台设备上还有 ${stranded} 项早前排队的修改，只读模式下不会自动应用到 Google，请在桌面端重新操作。`,
+        });
+      }
+    }
 
     // 连接状态
     const statusRow = section.createDiv({ cls: "lifeos-status-row" });
@@ -365,23 +379,30 @@ export class LifeOSSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }),
       );
-    new Setting(syncSection)
-      .setName("同步模式")
-      .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。命令面板的“按设置的同步模式”和定时同步都遵循此选择；概览页三个按钮可临时覆盖。")
-      .addDropdown((d) =>
-        d
-          .addOption("two-way", "双向合并")
-          .addOption("push-only", "只推送")
-          .addOption("pull-only", "只拉取")
-          .setValue(this.plugin.settings.autoSyncMode)
-          .onChange(async (v) => {
-            this.plugin.settings.autoSyncMode = v as "two-way" | "push-only" | "pull-only";
-            await this.plugin.saveSettings();
-          }),
-      );
+    const readOnly = this.plugin.isReadOnlyDevice();
+    if (readOnly) {
+      new Setting(syncSection)
+        .setName("同步模式")
+        .setDesc("只读设备固定为只拉取：每次同步都从 GitHub 取最新数据，本地改动不会推送。");
+    } else {
+      new Setting(syncSection)
+        .setName("同步模式")
+        .setDesc("决定数据流向：双向合并最灵活；只推送以本地为准；只拉取以远端为准。命令面板的“按设置的同步模式”和定时同步都遵循此选择；概览页三个按钮可临时覆盖。")
+        .addDropdown((d) =>
+          d
+            .addOption("two-way", "双向合并")
+            .addOption("push-only", "只推送")
+            .addOption("pull-only", "只拉取")
+            .setValue(this.plugin.settings.autoSyncMode)
+            .onChange(async (v) => {
+              this.plugin.settings.autoSyncMode = v as "two-way" | "push-only" | "pull-only";
+              await this.plugin.saveSettings();
+            }),
+        );
+    }
     new Setting(syncSection)
       .setName("定时同步")
-      .setDesc("按下面的间隔和模式自动同步。开启前请确认同步模式符合你的数据流向预期。")
+      .setDesc(readOnly ? "按下面的间隔自动从 GitHub 拉取最新数据。" : "按下面的间隔和模式自动同步。开启前请确认同步模式符合你的数据流向预期。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.autoSync).onChange(async (v) => {
           this.plugin.settings.autoSync = v;
@@ -560,14 +581,21 @@ export class LifeOSSettingTab extends PluginSettingTab {
     const section = this.section(container, "danger", "危险操作", "覆盖与冲突处理");
     section.addClass("lifeos-section-danger");
 
-    container.createEl("p", {
-      cls: "lifeos-danger-desc",
-      text: "两个方向的强制覆盖都会先备份：以本地覆盖远端会把远端原内容存到分支 lifeos-backup/<设备>；以远端覆盖本地会把本地差异文件存到 .lifeos/backups/<时间戳>/。自动同步永远不会触发这些操作。",
-    });
+    if (this.plugin.isReadOnlyDevice()) {
+      container.createEl("p", {
+        cls: "lifeos-danger-desc",
+        text: "只读设备只能以远端覆盖本地；以本地覆盖远端请在桌面端操作。覆盖前会把本地差异文件存到 .lifeos/backups/<时间戳>/。",
+      });
+    } else {
+      container.createEl("p", {
+        cls: "lifeos-danger-desc",
+        text: "两个方向的强制覆盖都会先备份：以本地覆盖远端会把远端原内容存到分支 lifeos-backup/<设备>；以远端覆盖本地会把本地差异文件存到 .lifeos/backups/<时间戳>/。自动同步永远不会触发这些操作。",
+      });
+    }
 
     new Setting(section)
       .setName("强制以远端覆盖本地")
-      .setDesc("本地冲突太多时用远端内容重建本地。会清掉冲突、以远端为新的同步基准。移动端推荐。")
+      .setDesc("本地冲突太多时用远端内容重建本地。会清掉冲突、以远端为新的同步基准。只处理笔记与 .lifeos 数据，不动插件目录。")
       .addButton((btn) =>
         btn
           .setButtonText("覆盖本地…")
@@ -581,6 +609,7 @@ export class LifeOSSettingTab extends PluginSettingTab {
           }),
       );
 
+    if (this.plugin.isReadOnlyDevice()) return;
     new Setting(section)
       .setName("强制以本地覆盖远端")
       .setDesc("用本地全部文件替换远端分支内容，远端原内容备份到固定分支。")

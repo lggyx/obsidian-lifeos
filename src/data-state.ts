@@ -17,6 +17,8 @@ export interface DataState {
   mutations: number;
   lastSyncedAt: string | null;
   remoteHead: string | null;
+  /** 是否为只读设备（移动端）：只拉取、不推送 */
+  readOnly: boolean;
   checkedAt: number;
 }
 
@@ -31,6 +33,7 @@ const UNKNOWN: DataState = {
   mutations: 0,
   lastSyncedAt: null,
   remoteHead: null,
+  readOnly: false,
   checkedAt: 0,
 };
 
@@ -105,13 +108,15 @@ export class DataStateService {
       return { ...UNKNOWN, checkedAt: Date.now(), mutations, lastSyncedAt, detail: `无法读取远端：${e?.message ?? String(e)}` };
     }
 
-    const upload = plan.upload.length + plan.remoteRemove.length;
-    const pull = plan.pull.length + plan.localRemove.length;
-    const conflicts = plan.conflicts.length + p.pendingConflicts.length;
+    const readOnly = p.isReadOnlyDevice();
+    // 只读设备永不推送：本地改动不计入待推送；冲突在拉取时以远端为准，计入待拉取
+    const upload = readOnly ? 0 : plan.upload.length + plan.remoteRemove.length;
+    const pull = plan.pull.length + plan.localRemove.length + (readOnly ? plan.conflicts.length : 0);
+    const conflicts = readOnly ? 0 : plan.conflicts.length + p.pendingConflicts.length;
 
     let level: DataStateLevel = "synced";
     let label = "与远端一致";
-    let detail = "本地与 GitHub 同步正常";
+    let detail = readOnly ? "只读模式：本地与 GitHub 一致" : "本地与 GitHub 同步正常";
 
     if (conflicts > 0) {
       level = "conflict";
@@ -120,7 +125,9 @@ export class DataStateService {
     } else if (mutations > 0) {
       level = "pending";
       label = `${mutations} 项待回写`;
-      detail = "Google 改动已记入本地队列，等待桌面端回写";
+      detail = readOnly
+        ? `早前在手机上记录的 ${mutations} 项修改在只读模式下不会应用，请在桌面端重做`
+        : "Google 改动已记入本地队列，等待桌面端回写";
     } else if (upload > 0 && pull > 0) {
       level = "conflict";
       label = `双向差异 ${upload + pull}`;
@@ -131,14 +138,15 @@ export class DataStateService {
       detail = "本地有修改尚未推送到 GitHub";
     } else if (pull > 0) {
       level = "remote";
-      label = `${pull} 项远端未拉取`;
-      detail = "GitHub 上有更新尚未同步到本地";
+      label = readOnly ? `${pull} 项远端更新` : `${pull} 项远端未拉取`;
+      detail = readOnly ? "GitHub 上有更新，拉取后同步到本机" : "GitHub 上有更新尚未同步到本地";
     }
 
     return {
       level,
       label,
       detail,
+      readOnly,
       upload,
       pull,
       conflicts,
@@ -163,13 +171,19 @@ export class DataStateModal extends Modal {
     const s = this.state;
     const rows: Array<[string, string]> = [
       ["当前状态", `${s.label} — ${s.detail}`],
-      ["本地待推送", `${s.upload} 项（本地改了、远端没有）`],
       ["远端待拉取", `${s.pull} 项（远端改了、本地没有）`],
-      ["合并冲突", `${s.conflicts} 项`],
+    ];
+    if (!s.readOnly) {
+      rows.push(
+        ["本地待推送", `${s.upload} 项（本地改了、远端没有）`],
+        ["合并冲突", `${s.conflicts} 项`],
+      );
+    }
+    rows.push(
       ["Google 待回写", `${s.mutations} 项`],
       ["上次同步", s.lastSyncedAt ? new Date(s.lastSyncedAt).toLocaleString("zh-CN") : "尚未同步过"],
       ["远端版本", s.remoteHead ? s.remoteHead.slice(0, 7) : "未知"],
-    ];
+    );
     const table = contentEl.createDiv({ cls: "lifeos-datastate-table" });
     for (const [k, v] of rows) {
       const row = table.createDiv({ cls: "lifeos-datastate-row" });
@@ -191,10 +205,15 @@ export class DataStateModal extends Modal {
         }
       });
     };
-    sync("two-way", "双向同步");
-    sync("push-only", "只推送");
-    sync("pull-only", "只拉取");
-    if (s.conflicts > 0 && this.plugin.pendingConflicts.length) {
+    if (s.readOnly) {
+      // 只读设备只提供拉取
+      sync("pull-only", "拉取远端更新");
+    } else {
+      sync("two-way", "双向同步");
+      sync("push-only", "只推送");
+      sync("pull-only", "只拉取");
+    }
+    if (!s.readOnly && s.conflicts > 0 && this.plugin.pendingConflicts.length) {
       actions.createEl("button", { text: "解决冲突", cls: "mod-warning" })
         .addEventListener("click", () => { this.close(); this.plugin.openMergeModal(); });
     }

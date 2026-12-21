@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Notice, setIcon, Platform } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice, setIcon } from "obsidian";
 import type LifeOSPlugin from "./main";
 
 const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
@@ -52,9 +52,10 @@ export class LifeOSSettingTab extends PluginSettingTab {
 
   /** 快照加载完成后，只更新状态徽标与缓存信息，不重建整个面板 */
   private async refreshStatusOnly(): Promise<void> {
-    const isDesktop = Platform.isDesktopApp;
-    const snapshotWorks = this.plugin.cache.hasMobileData();
-    const effectiveMobile = !isDesktop || (!this.plugin.auth.isAuthorized() && snapshotWorks);
+    // 设备判定与主逻辑一致（isReadOnlyDevice）。桌面端始终走授权 UI：
+    // 旧逻辑"未授权但有缓存"也判为移动端，会把刚装好插件、还没授权但 vault
+    // 里已同步到 .lifeos/google-cache.json 的电脑误判成手机，导致无法授权。
+    const effectiveMobile = this.plugin.isReadOnlyDevice();
     const info = this.plugin.cache.getMobileSnapshotInfo();
     const hasData = info.events > 0 || info.tasks > 0;
     // 状态徽标：缓存模式有数据即只读，无数据显示未同步
@@ -113,13 +114,12 @@ export class LifeOSSettingTab extends PluginSettingTab {
   private renderGoogle(container: HTMLElement) {
     const section = this.section(container, "google", "Google 集成", "日历与待办");
 
-    const isDesktop = Platform.isDesktopApp;
     const badge = section.createDiv({ cls: "lifeos-status-row" });
     this.statusBadgeEl = badge;
-    // 状态判断基于实际数据而非 Platform 静态值（部分移动端版本 isDesktopApp 判定不准）
-    const snapshotWorks = this.plugin.cache.hasMobileData();
-    const effectiveMobile = !isDesktop || (!this.plugin.auth.isAuthorized() && snapshotWorks);
-    const isAuthed = effectiveMobile ? snapshotWorks : this.plugin.auth.isAuthorized();
+    // 设备判定与主逻辑一致（isReadOnlyDevice）；桌面端即使已有缓存快照、尚未授权，
+    // 也要显示授权 UI，否则在电脑上永远无法完成首次授权。
+    const effectiveMobile = this.plugin.isReadOnlyDevice();
+    const isAuthed = effectiveMobile ? this.plugin.cache.hasMobileData() : this.plugin.auth.isAuthorized();
     const hasCalendarWrite = !effectiveMobile && this.plugin.auth.hasCalendarWrite();
     const dot = badge.createSpan({ cls: `lifeos-status-dot ${isAuthed ? (!effectiveMobile && !hasCalendarWrite ? "is-off" : "is-ok") : "is-off"}` });
     badge.createSpan({

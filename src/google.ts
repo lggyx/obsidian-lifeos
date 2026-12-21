@@ -98,12 +98,13 @@ async function proxyFetch(
   });
 }
 
-/** 统一的 HTTP JSON 请求：桌面走代理，移动端走 requestUrl */
+/** 统一的 HTTP JSON 请求：环境变量有代理时走 CONNECT 隧道，
+ *  其余情况（含 Windows 系统代理）走 requestUrl——它用 Chromium 网络栈，会读取系统代理设置 */
 async function httpJson(
   url: string,
   init?: { method?: string; body?: string; headers?: Record<string, string> },
 ): Promise<{ ok: boolean; status: number; data: any }> {
-  if (Platform.isDesktopApp) {
+  if (await getProxyUrl()) {
     const res = await proxyFetch(url, init);
     return { ok: res.ok, status: res.status, data: await res.json() };
   }

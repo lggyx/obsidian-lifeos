@@ -8,7 +8,7 @@ import { Plugin, Notice, Modal, Setting, Platform } from "obsidian";
 import { LifeOSView, VIEW_TYPE_LIFEOS } from "./view";
 import { TimelineView, VIEW_TYPE_TIMELINE } from "./timeline";
 import { LifeOSSettingTab } from "./settings";
-import { GoogleAuth, GoogleCalendar, GoogleTasks } from "./google";
+import { GoogleAuth, GoogleCalendar, GoogleTasks, setGoogleProxyProvider } from "./google";
 import type { CalendarEvent } from "./google";
 import { GitHubSync, RemoteMovedError } from "./github";
 import { ChangeTracker } from "./tracker";
@@ -25,6 +25,8 @@ interface LifeOSSettings {
   // Google
   clientId: string;
   clientSecret: string;
+  /** 访问 Google 用的代理（如 http://127.0.0.1:7890），留空走系统代理/环境变量 */
+  googleProxy: string;
   calendarIds: string[];
   taskListId: string;
   refreshIntervalMinutes: number;
@@ -57,6 +59,7 @@ interface LifeOSSettings {
 const DEFAULT_SETTINGS: LifeOSSettings = {
   clientId: "",
   clientSecret: "",
+  googleProxy: "",
   calendarIds: ["primary"],
   taskListId: "",
   refreshIntervalMinutes: 15,
@@ -143,6 +146,8 @@ export default class LifeOSPlugin extends Plugin {
       () => this.settings.clientId,
       () => this.settings.clientSecret,
     );
+    // Google 请求代理：设置页可手动填（如 Clash 的 http://127.0.0.1:7890）
+    setGoogleProxyProvider(() => this.settings.googleProxy || null);
     this.calendar = new GoogleCalendar(this.auth, this.cache, this.ics);
     this.tasks = new GoogleTasks(this.auth, this.cache);
     this.ai = new AiClient(() => ({

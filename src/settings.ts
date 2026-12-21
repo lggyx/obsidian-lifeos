@@ -253,6 +253,19 @@ export class LifeOSSettingTab extends PluginSettingTab {
           });
       });
 
+    new Setting(credSection)
+      .setName("代理地址")
+      .setDesc("访问 Google 用的代理，如 http://127.0.0.1:7890；留空则走系统代理或环境变量")
+      .addText((text) =>
+        text
+          .setPlaceholder("http://127.0.0.1:7890")
+          .setValue(this.plugin.settings.googleProxy)
+          .onChange(async (v) => {
+            this.plugin.settings.googleProxy = v.trim();
+            await this.plugin.saveSettings();
+          }),
+      );
+
     // 手动导入：已从别处拿到 refresh token 时跳过浏览器授权
     let importText: TextAreaComponent;
     new Setting(credSection)

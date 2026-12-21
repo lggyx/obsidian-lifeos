@@ -12,9 +12,17 @@ interface ProxyFetchResult {
   json(): Promise<any>;
 }
 
+/** 插件设置里配置的 Google 代理（优先级最高） */
+let settingsProxyProvider: (() => string | null) | null = null;
+export function setGoogleProxyProvider(fn: (() => string | null) | null): void {
+  settingsProxyProvider = fn;
+}
+
 async function getProxyUrl(): Promise<string | null> {
-  // 仅桌面端可用：环境变量优先，回退 GNOME 设置
+  // 仅桌面端可用：插件设置优先，其次环境变量，最后 GNOME 设置
   if (!Platform.isDesktopApp) return null;
+  const fromSettings = settingsProxyProvider?.()?.trim();
+  if (fromSettings) return fromSettings;
   const env = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   if (env) return env;
   try {

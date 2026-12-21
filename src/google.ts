@@ -288,11 +288,11 @@ export class GoogleAuth {
     });
   }
 
-  async getAccessToken(): Promise<string> {
+  async getAccessToken(force = false): Promise<string> {
     const token = this.load();
     if (!token) throw new Error("未授权 Google，请先授权");
 
-    if (token.expiresAt - Date.now() > 60_000) {
+    if (!force && token.expiresAt - Date.now() > 60_000) {
       return token.accessToken;
     }
     // 刷新
@@ -324,6 +324,39 @@ export class GoogleAuth {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * 实测当前授权是否可用：强制用 refresh_token 换一次 access_token（验证凭据本身有效），
+   * 再分别请求日历与任务 API（验证 scope 足够）。返回可直接展示的结果说明。
+   * 刷新失败时 getAccessToken 会清掉本地 token，调用方需要刷新设置页。
+   */
+  async verify(): Promise<{ ok: boolean; message: string }> {
+    const token = this.load();
+    if (!token?.refreshToken) {
+      return { ok: false, message: "本地没有 refresh token，无可验证的授权信息" };
+    }
+    let accessToken: string;
+    try {
+      accessToken = await this.getAccessToken(true);
+    } catch (e: any) {
+      return { ok: false, message: e.message };
+    }
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const cal = await httpJson("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=100", { headers });
+    if (!cal.ok) {
+      return { ok: false, message: `日历 API 请求失败（HTTP ${cal.status}）：${cal.data?.error?.message ?? "无错误详情"}` };
+    }
+    const calCount = (cal.data?.items ?? []).length;
+    const tasks = await httpJson("https://tasks.googleapis.com/tasks/v1/users/@me/lists", { headers });
+    const taskCount = tasks.ok ? (tasks.data?.items ?? []).length : null;
+    const parts = [`日历 API 正常（${calCount} 个日历，${this.hasCalendarWrite() ? "可读写" : "只读"}）`];
+    if (taskCount !== null) {
+      parts.push(`任务 API 正常（${taskCount} 个清单）`);
+    } else {
+      parts.push(`任务 API 不可用（HTTP ${tasks.status}）：${tasks.data?.error?.message ?? "无错误详情"}`);
+    }
+    return { ok: taskCount !== null, message: parts.join("；") };
   }
 
   private save(token: StoredToken) {

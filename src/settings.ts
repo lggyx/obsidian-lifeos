@@ -202,6 +202,21 @@ export class LifeOSSettingTab extends PluginSettingTab {
       }
     });
     if (isAuthed) {
+      const verifyBtn = actions.createEl("button", { text: "验证授权", cls: "lifeos-btn" });
+      verifyBtn.addEventListener("click", async () => {
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = "验证中…";
+        try {
+          const r = await this.plugin.auth.verify();
+          new Notice(r.ok ? `授权可用：${r.message}` : `授权不可用：${r.message}`, 8000);
+          if (!r.ok) this.display();
+        } catch (e: any) {
+          new Notice(`验证失败：${e.message}`);
+        } finally {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = "验证授权";
+        }
+      });
       const clearBtn = actions.createEl("button", { text: "清除授权", cls: "lifeos-btn" });
       clearBtn.addEventListener("click", () => {
         this.plugin.auth.clear();

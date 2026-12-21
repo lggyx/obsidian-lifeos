@@ -327,6 +327,44 @@ export class GoogleAuth {
   }
 
   /**
+   * 手动导入 refresh token（跳过浏览器 OAuth 流程）。
+   * 兼容直接粘贴 token 或粘贴含 refresh_token 字段的 JSON；
+   * 导入时立刻用它换一次 access_token，顺带验证凭据有效并取回 scope。
+   */
+  async importToken(input: string): Promise<void> {
+    let refreshToken = input.trim();
+    try {
+      const parsed = JSON.parse(refreshToken) as { refresh_token?: string };
+      if (parsed?.refresh_token) refreshToken = String(parsed.refresh_token).trim();
+    } catch {
+      /* 不是 JSON 就当纯 token 用 */
+    }
+    if (!refreshToken) throw new Error("粘贴内容为空");
+    const clientId = this.getClientId();
+    const clientSecret = this.getClientSecret();
+    if (!clientId || !clientSecret) throw new Error("请先填入 Client ID 和 Client Secret");
+    const res = await httpJson("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: "refresh_token",
+      }).toString(),
+    });
+    if (!res.ok) {
+      throw new Error(`refresh token 无效：${res.data?.error_description ?? res.data?.error ?? `HTTP ${res.status}`}`);
+    }
+    this.save({
+      accessToken: res.data.access_token,
+      refreshToken,
+      expiresAt: Date.now() + (res.data.expires_in ?? 3600) * 1000,
+      scope: res.data.scope ?? "",
+    });
+  }
+
+  /**
    * 实测当前授权是否可用：强制用 refresh_token 换一次 access_token（验证凭据本身有效），
    * 再分别请求日历与任务 API（验证 scope 足够）。返回可直接展示的结果说明。
    * 刷新失败时 getAccessToken 会清掉本地 token，调用方需要刷新设置页。

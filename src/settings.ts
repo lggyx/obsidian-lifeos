@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Notice, setIcon } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice, setIcon, TextAreaComponent } from "obsidian";
 import type LifeOSPlugin from "./main";
 
 const DOCS_BASE = "https://github.com/lggyx/obsidian-lifeos/blob/main/docs";
@@ -252,6 +252,35 @@ export class LifeOSSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           });
       });
+
+    // 手动导入：已从别处拿到 refresh token 时跳过浏览器授权
+    let importText: TextAreaComponent;
+    new Setting(credSection)
+      .setName("手动导入 Refresh Token")
+      .setDesc("已在别处获取 token 时可跳过浏览器授权：粘贴 refresh token 或含 refresh_token 字段的 JSON，导入时会自动验证")
+      .addTextArea((text) => {
+        text.setPlaceholder("1//0g… 或 {\"refresh_token\": \"…\"}");
+        text.inputEl.rows = 2;
+        importText = text;
+        return text;
+      })
+      .addButton((btn) =>
+        btn.setButtonText("导入并验证").onClick(async () => {
+          const value = importText?.getValue() ?? "";
+          if (!value.trim()) {
+            new Notice("请先粘贴 refresh token");
+            return;
+          }
+          try {
+            await this.plugin.auth.importToken(value);
+            new Notice("授权已导入并验证通过");
+            void this.plugin.refreshMobileSnapshot();
+            this.display();
+          } catch (e: any) {
+            new Notice(`导入失败：${e.message}`);
+          }
+        }),
+      );
 
     // 数据源
     const dataSection = this.subsection(section, "数据源");
